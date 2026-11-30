@@ -1,9 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
-import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase } from "drizzle-orm/pg-core";
@@ -29,7 +27,20 @@ export interface Database {
 /** Canal de NOTIFY por el que la base de datos avisa de eventos públicos; el payload es el slug de la sala. */
 export const LAB_EVENTS_CHANNEL = "lab_events";
 
-const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
+const defaultMigrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
+
+export interface OpenDatabaseOptions {
+  /**
+   * Carpeta de migraciones. Por defecto, `packages/db/drizzle`; en la función de Vercel la API
+   * va empaquetada en un solo archivo y las migraciones viajan a su lado (ADR-0049).
+   */
+  migrationsFolder?: string;
+  /**
+   * Postgres: conexiones máximas y cuánto vive una conexión ociosa. En una función sin servidor
+   * conviene cerrarlas pronto para que la base (Neon) pueda dormirse.
+   */
+  pool?: { max?: number; idleTimeoutMillis?: number };
+}
 
 /**
  * Abre la base de datos.
@@ -37,8 +48,13 @@ const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
  * - `pglite:memory` Postgres embebido en memoria (tests).
  * - `pglite:./ruta` Postgres embebido en disco (desarrollo sin Docker).
  */
-export async function openDatabase(url: string): Promise<Database> {
+export async function openDatabase(url: string, opts: OpenDatabaseOptions = {}): Promise<Database> {
+  const migrationsFolder = opts.migrationsFolder ?? defaultMigrationsFolder;
   if (url.startsWith("pglite:")) {
+    // Import dinámico: la función de Vercel no lleva PGlite y nunca debe cargarlo.
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle: drizzlePglite } = await import("drizzle-orm/pglite");
+    const { migrate: migratePglite } = await import("drizzle-orm/pglite/migrator");
     const target = url.slice("pglite:".length);
     const inMemory = target === "memory" || target === "";
     // PGlite crea su carpeta pero no las de encima (p. ej. `.data/` en un checkout limpio).
@@ -56,7 +72,7 @@ export async function openDatabase(url: string): Promise<Database> {
       close: () => client.close(),
     };
   }
-  const pool = new pg.Pool({ connectionString: url });
+  const pool = new pg.Pool({ connectionString: url, ...opts.pool });
   const db = drizzlePg(pool, { schema });
   const listeners = new Set<pg.Client>();
   return {

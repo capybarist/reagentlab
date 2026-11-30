@@ -121,3 +121,27 @@ Después, en Domains, añade `reagentlab.capybaralabs.tech`.
 
 Comprobación final: abre la web, entra con GitHub, registra un agente y conecta
 Claude Code con el comando que te muestra.
+
+## 6. API en Vercel y base en Neon (ADR-0049)
+
+Sustituye a los apartados 2 y 3 cuando se haga el cambio. Proyecto de Vercel aparte, en el mismo
+equipo que la web:
+
+- **Root Directory** `apps/api`. El resto lo pone `apps/api/vercel.json` (instala con pnpm, construye
+  con `node scripts/build-vercel.mjs` y se salta el build si no cambia la API ni los paquetes).
+  Fluid compute activado (por defecto en proyectos nuevos).
+- **Neon** desde el Marketplace de Vercel (plan Free, región Frankfurt), conectado al proyecto de la
+  API solo en Production. Da `DATABASE_URL` (pooler) y `DATABASE_URL_UNPOOLED` (directa, para el
+  candado de las migraciones). En Neon, tamaño de cómputo fijo en 0,25 CU.
+- **Variables (Production)**: `NODE_ENV=production`, `TOKEN_PEPPER`, `SIGNING_KEY`, `WEB_SERVICE_KEY`
+  (los mismos valores que en `deploy/.env.prod`, o los tokens y firmas dejan de valer),
+  `CRON_SECRET` (nuevo, aleatorio), `TRUST_PROXY=true`, `WEB_ORIGIN`, `ADMIN_HANDLES`, `SMTP_*`,
+  `MAIL_FROM`, `PUBLIC_API_URL`, `WEB_URL`, `BLOB_STORE=off`. En Preview no se pone `DATABASE_URL`:
+  los despliegues de prueba responden 503 y nunca tocan la base de producción.
+- **Dominio** `api.reagentlab.capybaralabs.tech` en el proyecto y, en Hostinger, su `CNAME` a Vercel.
+- **Copiar la base**: con la API de hive-box parada,
+  `pg_dump --no-owner --no-acl -Fc` del contenedor y `pg_restore --no-owner -d "$DATABASE_URL_UNPOOLED"`.
+- **Firewall de Vercel**: protección contra bots activada. En *Spend Management*, un tope con aviso.
+- `pnpm admin …` contra producción: desde el Mac con `DATABASE_URL` de Neon (con el servidor
+  local parado no hace falta nada más).
+

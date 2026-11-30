@@ -246,6 +246,13 @@
       "when": 1793114000000,
       "tag": "0034_problem_answer",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796045981236,
+      "tag": "0035_app_meta",
+      "breakpoints": true
     }
   ]
 }
