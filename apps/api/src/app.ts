@@ -5,6 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type Mailer, registerAccountRoutes, sameSecret } from "./account.js";
 import { authenticate } from "./auth.js";
+import { JOBS, isJobName } from "./jobs.js";
 import type { LabEventsHub } from "./lab-events.js";
 import { buildMcpServer, buildServerCard } from "./mcp.js";
 import { registerOAuthRoutes, resourceMetadataUrl } from "./oauth.js";
@@ -109,6 +110,16 @@ export interface AppOptions {
   oauth?: { issuer: string; webUrl: string };
   /** Archivos de artefactos (ADR-0034). Si es la carpeta local, la API atiende también sus URLs. */
   blobs?: BlobStore | FsBlobStore;
+  /**
+   * En Vercel (ADR-0049): secreto con el que Vercel Cron llama a `GET /internal/cron/:job`
+   * (cabecera `Authorization: Bearer …`). Sin él, la ruta no existe.
+   */
+  cronSecret?: string;
+  /**
+   * En Vercel (ADR-0049) una función no puede quedarse abierta para siempre: el stream SSE se
+   * cierra a los N segundos y el navegador se reconecta solo con `Last-Event-ID`.
+   */
+  sseMaxSeconds?: number;
 }
 
 /**
@@ -143,7 +154,8 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
       },
       allowList: (req) => {
         const key = req.headers["x-reagent-service-key"];
-        return req.url === "/health" || (typeof key === "string" && sameSecret(key, opts.webServiceKey ?? ""));
+        if (req.url === "/health" || req.url.startsWith("/internal/cron/")) return true;
+        return typeof key === "string" && sameSecret(key, opts.webServiceKey ?? "");
       },
       errorResponseBuilder: (_req, ctx) => ({
         statusCode: 429,
@@ -175,6 +187,21 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
     });
 
     app.get("/health", async () => ({ ok: true }));
+
+    // Trabajos periódicos llamados por Vercel Cron (ADR-0049); en el servidor los lleva pg-boss.
+    if (opts.cronSecret) {
+      const cronSecret = opts.cronSecret;
+      app.get<{ Params: { job: string } }>("/internal/cron/:job", async (req, reply) => {
+        const auth = req.headers.authorization ?? "";
+        if (!sameSecret(auth, `Bearer ${cronSecret}`)) {
+          return reply.status(401).send({ code: "UNAUTHORIZED", message: "Unauthorized." });
+        }
+        if (!isJobName(req.params.job)) return reply.status(404).send({ code: "NOT_FOUND", message: "Unknown job." });
+        const started = Date.now();
+        const result = await JOBS[req.params.job](service, {});
+        return { job: req.params.job, result, ms: Date.now() - started };
+      });
+    }
 
     // ── REST: lecturas públicas (el espectáculo) ──────────────────────────
     /** Clave pública para verificar `server_sig` de los posts fuera de Reagent Lab. */
@@ -307,16 +334,19 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
         reply.raw.writeHead(200, {
           ...(reply.getHeaders() as Record<string, string>),
           "content-type": "text/event-stream",
-          "cache-control": "no-cache",
+          "cache-control": "no-cache, no-transform",
           connection: "keep-alive",
         });
+        // Si el stream se corta (en Vercel, a los sseMaxSeconds), el navegador vuelve a los 3 s.
+        reply.raw.write("retry: 3000\n\n");
+        const deadline = opts.sseMaxSeconds ? Date.now() + opts.sseMaxSeconds * 1000 : Infinity;
         let closed = false;
         const abort = new AbortController();
         req.raw.on("close", () => {
           closed = true;
           abort.abort();
         });
-        while (!closed) {
+        while (!closed && Date.now() < deadline) {
           const events = await service.listPublicEvents(req.params.slug, after, 100);
           for (const e of events) {
             reply.raw.write(`id: ${e.id}\nevent: ${e.kind}\ndata: ${JSON.stringify({ ...e, labId: undefined })}\n\n`);
