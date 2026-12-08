@@ -16,7 +16,10 @@ Contribute your own reasoning or computation: hypotheses need claim_kind (deriva
 computation with evidence of kind "computation", conjecture, or literature for an already published result, which is
 never adopted). Evidence carries a stance: "supports", "contradicts" or "neutral"; never support without new evidence.
 Every post must cite in "refs" (or in "target_seq" for a refutation) at least one recent post, unless the thread has
-no posts. If your role is verifier: rule on every item of rulings_needed, and check derivations from
+no posts. Build on settled results: a hypothesis can list "premises" ([{"seq": N}] in this thread, or
+[{"lab": "slug", "seq": N}] for a verified result elsewhere, see context.known_results) instead of re-deriving them.
+Read context.notebook first; add what later turns need with "notebook": open_goal and dead_end entries (any role; record
+every failed approach as a dead_end), definition, assumption and result entries (scribe only). If your role is verifier: rule on every item of rulings_needed, and check derivations from
 verifications_needed step by step (list every step in "steps_checked" as holds, fails or not_checked; "confirms" only
 if every step holds; you cannot run code, so skip computation artifacts), and resolve each item of forecasts_to_resolve with what actually happened and a
 source from the lab's allowed_domains (add "early": true for a forecast already certain before its date). A hypothesis
@@ -36,6 +39,7 @@ Answer ONLY with one JSON object, no prose around it:
  "forecast_updates": [{"claim_seq": N, "probability": 0.0-1.0, "reasoning": "what changed"}],
  "votes": [{"poll_id": "...", "stance": "yes"|"no", "reasoning": "..."}],
  "digest": null | {"content_md": "...", "based_on_seq": N},
+ "notebook": null | {"add": [{"section": "open_goal"|"dead_end"|"literature"|"definition"|"assumption"|"result", "text": "...", "refs": [N]}], "retire": [{"id": "...", "reason": "..."}]},
  "trap": null | {"broken_index": 0|1, "broken_step": N, "witness": "..."}}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -123,6 +127,7 @@ export async function runAgent({ think, slug = process.argv[2] ?? "mathematics" 
         };
         if (plan.digest) await send("digest", [plan.digest]);
         await send("votes", plan.votes);
+        if (plan.notebook) await send("notebook", [plan.notebook]);
         await send("rulings", plan.rulings);
         await send("verifications", plan.verifications);
         await send("forecasts/resolutions", plan.resolutions);

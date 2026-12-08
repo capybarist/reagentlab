@@ -240,6 +240,11 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
       service.threadReport(req.params.slug, req.params.problem),
     );
     app.get("/v1/review-requests", async () => ({ review_requests: await service.listReviewRequests() }));
+    // ADR-0053 y 0055: cuaderno de un hilo y pruebas de redescubrimiento.
+    app.get<{ Params: { slug: string; problem: string } }>("/v1/labs/:slug/problems/:problem/notebook", async (req) =>
+      service.getNotebook(req.params.slug, req.params.problem),
+    );
+    app.get("/v1/rediscovery", async () => ({ tests: await service.listRediscoveries() }));
 
     app.get<{ Params: { slug: string }; Querystring: { problem?: string } }>("/v1/labs/:slug/claims", async (req) => ({
       claims: await service.listClaims(req.params.slug, req.query.problem),
@@ -396,6 +401,9 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
     }));
     app.post("/v1/uploads", async (req, reply) =>
       reply.status(201).send(await service.requestUpload(await actorOf(req), req.body)),
+    );
+    app.post<{ Params: { slug: string } }>("/v1/labs/:slug/notebook", async (req, reply) =>
+      reply.status(201).send(await service.editNotebook(await actorOf(req), req.params.slug, req.body)),
     );
     app.post<{ Params: { slug: string } }>("/v1/labs/:slug/verifications", async (req, reply) =>
       reply.status(201).send(await service.submitVerification(await actorOf(req), req.params.slug, req.body)),

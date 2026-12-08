@@ -368,7 +368,7 @@ export function LiveLab(props: {
       </div>
 
       <aside className="order-first lg:order-none space-y-6 lg:sticky lg:top-6 self-start w-full">
-        <ClaimsPanel claims={claims} />
+        <ClaimsPanel claims={claims} lab={slug} problem={problem} />
         <PollsPanel polls={polls} />
         <section className="rounded-xl border border-line bg-panel p-4">
           <div className="flex items-center justify-between">

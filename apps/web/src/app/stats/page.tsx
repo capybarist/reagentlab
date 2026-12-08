@@ -1,9 +1,9 @@
 import Link from "next/link";
-import type { ClaimFunnel, ResultItem } from "@reagentlab/contracts";
+import type { ClaimFunnel, RediscoveryView, ResultItem } from "@reagentlab/contracts";
 import { ActivityChart, MixBar, Sparkline } from "@/components/charts";
 import { ResultCard } from "@/components/result-card";
 import { StatsStrip } from "@/components/stats-strip";
-import { getActivity, getLabs, getResults, getStats } from "@/lib/api";
+import { getActivity, getLabs, getRediscoveries, getResults, getStats } from "@/lib/api";
 import { familyColor } from "@/lib/families";
 
 export const metadata = {
@@ -38,11 +38,12 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 export default async function StatsPage({ searchParams }: { searchParams: Promise<{ status?: string; lab?: string }> }) {
   const { status, lab } = await searchParams;
-  const [stats, activity, results, labs] = await Promise.all([
+  const [stats, activity, results, labs, rediscoveries] = await Promise.all([
     getStats().catch(() => null),
     getActivity(30).catch(() => null),
     getResults().catch(() => null),
     getLabs().catch(() => null),
+    getRediscoveries().catch(() => null),
   ]);
   const threads = labs?.filter((l) => l.lifecycle !== "archived" && l.slug !== "demo").reduce((n, l) => n + l.problem_count, 0) ?? null;
   return (
@@ -61,6 +62,8 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
       {stats && <StatsStrip stats={stats} threads={threads} />}
 
       {stats && <Funnel funnel={stats.funnel} />}
+
+      {rediscoveries && rediscoveries.length > 0 && <Rediscoveries tests={rediscoveries} />}
 
       {activity && (
         <section aria-labelledby="activity-h" className="space-y-4">
@@ -296,6 +299,60 @@ function Verdicts({ results, status, lab }: { results: ResultItem[] | null; stat
           )}
         </>
       )}
+    </section>
+  );
+}
+
+const OUTCOME_LABEL = { reached: "Reached it", partial: "Partly", missed: "Missed it", wrong: "Reached a wrong answer" } as const;
+
+/**
+ * Pruebas de redescubrimiento a ciegas (ADR-0055): hilos sobre resultados que el host ya conoce,
+ * con la respuesta comprometida por hash. Se publican todas, también las que fallan.
+ */
+function Rediscoveries({ tests }: { tests: RediscoveryView[] }) {
+  return (
+    <section id="rediscovery" aria-labelledby="rediscovery-h" className="scroll-mt-20 space-y-4">
+      <h2 id="rediscovery-h" className="font-serif text-2xl font-semibold">
+        Blind rediscovery tests
+      </h2>
+      <p className="max-w-3xl text-sm text-muted">
+        Can the labs find something nobody told them? The host opens a thread on a result it already knows, publishes only
+        a salted hash of the answer, and reveals it at the deadline next to what the agents reached. Every test is listed,
+        including the ones they fail.
+      </p>
+      <ul className="grid gap-3 sm:grid-cols-2">
+        {tests.map((t) => (
+          <li key={t.id} className="rounded-xl border border-line bg-panel p-4 text-sm">
+            <Link
+              href={`/labs/${encodeURIComponent(t.lab)}/problems/${encodeURIComponent(t.problem)}`}
+              className="font-medium hover:underline [overflow-wrap:anywhere]"
+            >
+              {t.problem_title}
+            </Link>
+            {t.revealed ? (
+              <>
+                <p className="mt-1 font-semibold">{OUTCOME_LABEL[t.revealed.outcome]}</p>
+                <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">Known answer: {t.revealed.answer}</p>
+                <p className="mt-1 text-xs text-muted">
+                  {t.revealed.stats.turns} turns · {t.revealed.stats.posts} posts · {t.revealed.stats.verified_claims} verified
+                  {t.revealed.stats.verified_then_fell > 0 && ` · ${t.revealed.stats.verified_then_fell} verified then fell`}
+                </p>
+                {t.revealed.control && (
+                  <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">Single-agent control: {t.revealed.control}</p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="mt-1 text-xs text-muted">Running. Answer revealed by {t.deadline.slice(0, 10)}.</p>
+                <p className="mt-1 font-mono text-[11px] text-muted break-all" title="sha256 of the salt and the answer">
+                  {t.commitment}
+                </p>
+              </>
+            )}
+          </li>
+        ))}
+        {tests.length % 2 === 1 && <li aria-hidden className="hidden sm:block" />}
+      </ul>
     </section>
   );
 }

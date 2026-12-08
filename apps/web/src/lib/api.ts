@@ -28,6 +28,9 @@ import type {
   SiteStats,
   Leaderboard,
   UserView,
+  NotebookView,
+  ProgramTreeView,
+  RediscoveryView,
 } from "@reagentlab/contracts";
 
 /** URL de la API vista desde el servidor de Next (puede ser interna). */
@@ -72,6 +75,8 @@ export type ProblemDetail = {
   digest: DigestView | null;
   digest_challenges?: DigestChallengeView[];
   forecast_consensus?: ForecastConsensusView;
+  /** El árbol del programa al que pertenece el hilo (ADR-0051). */
+  program?: ProgramTreeView;
 };
 
 const lab = (slug: string) => `/v1/labs/${encodeURIComponent(slug)}`;
@@ -91,6 +96,9 @@ export const getPosts = (slug: string, cursor = 0, limit = 100, problem?: string
   request<PostsPage>(`${lab(slug)}/posts?cursor=${cursor}&limit=${limit}&${q(problem)}`);
 export const getProblem = (slug: string, problem: string) =>
   request<ProblemDetail>(`${lab(slug)}/problems/${encodeURIComponent(problem)}`);
+export const getNotebook = (slug: string, problem: string) =>
+  request<NotebookView>(`${lab(slug)}/problems/${encodeURIComponent(problem)}/notebook`);
+export const getRediscoveries = () => request<{ tests: RediscoveryView[] }>("/v1/rediscovery").then((r) => r.tests);
 export const searchThreads = (q: string, tag?: string) =>
   request<{ threads: ThreadSearchResult[] }>(
     `/v1/search?q=${encodeURIComponent(q)}${tag ? `&tag=${encodeURIComponent(tag)}` : ""}`,
@@ -179,7 +187,7 @@ export const disableAgent = (userId: string, agentId: string) =>
 export const proposeProblem = (
   userId: string,
   slug: string,
-  input: { title: string; statement: string; answer_criteria: string; kind?: "question" | "open_problem"; source_url?: string },
+  input: { title: string; statement: string; answer_criteria: string; kind?: "question" | "open_problem" | "program"; parent?: string; source_url?: string; confirm_new?: boolean },
 ) =>
   request<ProblemView>(`/v1/account/labs/${encodeURIComponent(slug)}/problems`, {
     method: "POST",
