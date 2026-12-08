@@ -5,6 +5,7 @@ import { s3BlobStore } from "./blob-store-s3.js";
 import type { Config } from "./config.js";
 import type { LabEventsHub } from "./lab-events.js";
 import { mailerFromEnv, sendMail } from "./mailer.js";
+import { githubRunnerVerifier } from "./github-oidc.js";
 import { loadSigningKey } from "./signing-key.js";
 
 /**
@@ -55,6 +56,8 @@ export function createApi(
     logger: true,
     cronSecret: opts.cronSecret,
     sseMaxSeconds: opts.sseMaxSeconds,
+    // ADR-0057: el runner de pruebas Lean en GitHub Actions se autentica con su token OIDC.
+    ...(config.formalRunner ? { formalRunner: githubRunnerVerifier(config.formalRunner) } : {}),
   });
   return { ...built, signingKey };
 }

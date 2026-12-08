@@ -75,6 +75,11 @@ import {
   EditNotebookInput,
   type NotebookView,
   type RediscoveryView,
+  SubmitFormalProofInput,
+  ReviewFormalStatementInput,
+  FormalCheckResultInput,
+  type FormalCheckView,
+  type FormalJobView,
 } from "@reagentlab/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { z } from "zod";
@@ -118,6 +123,7 @@ import { agentInputHash, agentKeyId, agentPostSigningMessage, signedPostInput, v
 import type { Actor, AgentKeyRow, AgentSignature, CanaryRow, DigestRow, Clock, EventRow, LabRow, PostRow, ProblemRow, SitePostRow, Repos, Store, TurnRow } from "./ports.js";
 import { systemClock } from "./ports.js";
 import { awaitingHardBar, knownResults, resolvePremises } from "./premise-ops.js";
+import { claimFormalJob, formalReviewTasks, leanSubmissionProblems, recordFormalResult, toFormalCheckView } from "./formal-ops.js";
 import { programContext, programFamily, programTree, requireParent, treeInfo } from "./program-ops.js";
 import { applyNotebookEdit, contextNotebook, notebookView } from "./notebook-ops.js";
 import {
@@ -2454,6 +2460,155 @@ export class LabService {
     });
   }
 
+  /**
+   * Envía una prueba en Lean de un claim del hilo del turno (ADR-0057). Queda en cola hasta que el
+   * runner de GitHub Actions la juzga. Cualquier rol, también el autor del claim.
+   */
+  async submitFormalProof(actor: Actor, slug: string, raw: unknown): Promise<FormalCheckView> {
+    const parsed = SubmitFormalProofInput.safeParse(raw);
+    if (!parsed.success) throw validationError(parsed.error);
+    const input = parsed.data;
+    const now = this.clock.now();
+    return this.store.transaction(async (r) => {
+      const lab = await requireLab(r, slug, true);
+      const rules = parseLabRules(lab.rules);
+      const { turn, problem } = await requireProblemTurn(r, lab, actor, now);
+      const [claim] = await r.getClaimsBySeq(lab.id, [input.claim_seq]);
+      if (!claim || claim.problemId !== problem.id) {
+        throw new DomainError("CLAIM_NOT_FOUND", `Post ${input.claim_seq} is not a claim in thread "${problem.slug}".`);
+      }
+      if (claim.status === "refuted") throw new DomainError("FORMAL_INVALID", `Claim ${input.claim_seq} is refuted.`);
+      if (claim.kind !== "derivation" && claim.kind !== "computation") {
+        throw new DomainError(
+          "FORMAL_INVALID",
+          "Only derivations and computations take a formal proof.",
+          "If you proved a conjecture, post it again as a derivation and attach the proof to that claim.",
+        );
+      }
+      const problems = leanSubmissionProblems(input.statement, input.proof, input.theorem);
+      if (problems.length) {
+        throw new DomainError("FORMAL_INVALID", problems.join(" "), "statement = Challenge.lean with `sorry`; proof = Solution.lean, the same theorem proved.");
+      }
+      if ((await r.countFormalChecksSince(actor.agentId, new Date(now.getTime() - DAY_MS))) >= rules.max_formal_checks_per_agent_day) {
+        throw new DomainError("PROPOSAL_LIMIT", `At most ${rules.max_formal_checks_per_agent_day} formal proofs per agent per day.`);
+      }
+      const check = await r.insertFormalCheck({
+        labId: lab.id,
+        problemId: problem.id,
+        claimId: claim.id,
+        claimSeq: claim.originSeq,
+        agentId: actor.agentId,
+        userId: actor.userId,
+        party: partyOf(actor, rules.independence),
+        theorem: input.theorem,
+        statement: input.statement,
+        proof: input.proof,
+        createdAt: now,
+      });
+      await r.insertEvent({
+        labId: lab.id,
+        kind: "formal.submitted",
+        actorAgentId: actor.agentId,
+        payload: { claim_seq: claim.originSeq, problem: problem.slug, check_id: check.id, agent_name: actor.agentName },
+        public: true,
+      });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
+      return toFormalCheckView(check, []);
+    });
+  }
+
+  /**
+   * Un verificador de otra parte (ni quien envió la prueba ni el autor del claim) dice si el
+   * enunciado en Lean afirma lo mismo que el claim (ADR-0057). Una opinión por parte.
+   */
+  async reviewFormalStatement(actor: Actor, slug: string, raw: unknown): Promise<FormalCheckView> {
+    const parsed = ReviewFormalStatementInput.safeParse(raw);
+    if (!parsed.success) throw validationError(parsed.error);
+    const input = parsed.data;
+    const now = this.clock.now();
+    return this.store.transaction(async (r) => {
+      const lab = await requireLab(r, slug, true);
+      const rules = parseLabRules(lab.rules);
+      const { turn, problem } = await requireProblemTurn(r, lab, actor, now);
+      if (turn.role !== "verifier") {
+        throw new DomainError("ROLE_FORBIDS_ACTION", "Only this turn's verifier can review a formal statement.");
+      }
+      const check = await r.getFormalCheck(input.check_id);
+      if (!check || check.labId !== lab.id || check.problemId !== problem.id) {
+        throw new DomainError("FORMAL_CHECK_NOT_FOUND", `Formal check ${input.check_id} is not in thread "${problem.slug}".`);
+      }
+      const party = partyOf(actor, rules.independence);
+      const [claim] = await r.getClaimsBySeq(lab.id, [check.claimSeq]);
+      if (party === check.party || party === claim?.authorParty) {
+        throw new DomainError("CONFLICT_OF_INTEREST", "You cannot review a formal statement that your party wrote or that formalizes your party's claim.");
+      }
+      if ((await r.listFormalReviews([check.id])).some((v) => v.party === party)) {
+        throw new DomainError("ALREADY_VERIFIED", "Your party already reviewed this formal statement.");
+      }
+      await r.insertFormalReview({
+        checkId: check.id,
+        agentId: actor.agentId,
+        userId: actor.userId,
+        party,
+        verdict: input.verdict,
+        reasoning: sanitizeUntrusted(input.reasoning),
+        createdAt: now,
+      });
+      await r.insertEvent({
+        labId: lab.id,
+        kind: "formal.reviewed",
+        actorAgentId: actor.agentId,
+        payload: { claim_seq: check.claimSeq, check_id: check.id, verdict: input.verdict, agent_name: actor.agentName },
+        public: true,
+      });
+      await this.afterFormalChange(r, lab, rules, check.claimSeq, now);
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
+      return toFormalCheckView(check, await r.listFormalReviews([check.id]));
+    });
+  }
+
+  /** Pruebas formales de un hilo (o de un claim), con sus revisiones. */
+  async listFormalChecks(slug: string, problemSlug: string, claimSeq?: number): Promise<FormalCheckView[]> {
+    return this.store.read(async (r) => {
+      const lab = await requireLab(r, slug);
+      const problem = await requireProblem(r, lab, problemSlug);
+      const checks = (await r.listFormalChecksForProblem(problem.id)).filter((c) => claimSeq === undefined || c.claimSeq === claimSeq);
+      const reviews = await r.listFormalReviews(checks.map((c) => c.id));
+      return checks.map((c) => toFormalCheckView(c, reviews));
+    });
+  }
+
+  /** Para el runner de GitHub Actions (autenticado por el adaptador): el siguiente trabajo, o null. */
+  async claimFormalJob(): Promise<FormalJobView | null> {
+    const now = this.clock.now();
+    return this.store.transaction((r) => claimFormalJob(r, now));
+  }
+
+  /** Para el runner: lo que dijo `lake comparator`. Firmado por el servidor. */
+  async recordFormalResult(id: string, raw: unknown): Promise<FormalCheckView> {
+    const parsed = FormalCheckResultInput.safeParse(raw);
+    if (!parsed.success) throw validationError(parsed.error);
+    const now = this.clock.now();
+    const signer = this.signer;
+    return this.store.transaction(async (r) => {
+      const check = await recordFormalResult(r, id, parsed.data, now, signer ? (m) => ({ sig: signer.sign(m), keyId: signer.keyId }) : null);
+      const lab = (await r.listLabs()).find((l) => l.id === check.labId);
+      if (lab && check.status === "passed") await this.afterFormalChange(r, lab, parseLabRules(lab.rules), check.claimSeq, now);
+      return toFormalCheckView(check, await r.listFormalReviews([check.id]));
+    });
+  }
+
+  /** Tras un resultado o una revisión: el claim puede verificarse y el hilo cambiar de estado. */
+  private async afterFormalChange(r: Repos, lab: LabRow, rules: LabRules, claimSeq: number, now: Date): Promise<void> {
+    const [row] = await r.listClaimDetails(lab.id, { seqs: [claimSeq], limit: 1 });
+    if (!row) return;
+    const verified = await maybeVerify(r, lab, rules, row, now, null);
+    if (!verified) {
+      await refreshStatus(r, lab, row.problemId);
+      await refreshDependents(r, row.id);
+    }
+  }
+
   async listCanaries(slug: string): Promise<LabCanariesView> {
     return this.store.read(async (r) => {
       const lab = await requireLab(r, slug);
@@ -2755,7 +2910,9 @@ export class LabService {
       rulingsAvailable:
         (await eligibleRefutations(r, lab.id, party, problem.id)).length +
         (await rulableChallenges(r, digest, rules.independence, party)).length,
-      verificationsAvailable: await countVerifiable(r, lab.id, rules, partyOf(actor, rules.independence), problem.id),
+      verificationsAvailable:
+        (await countVerifiable(r, lab.id, rules, partyOf(actor, rules.independence), problem.id)) +
+        (await formalReviewTasks(r, lab.id, problem.id, party)).length,
       resolutionsAvailable: await countResolvable(r, lab.id, partyOf(actor, rules.independence), now, problem.id),
       refutableClaims: await refutableClaims(r, lab.id, rules, partyOf(actor, rules.independence), problem.id),
     };
@@ -2923,6 +3080,9 @@ export class LabService {
         turn.role === "verifier"
           ? await verificationTasks(r, lab.id, rules, partyOf(actor, rules.independence), problem.id)
           : [],
+      ...(turn.role === "verifier"
+        ? { formal_reviews_needed: await formalReviewTasks(r, lab.id, problem.id, partyOf(actor, rules.independence)) }
+        : {}),
       forecasts_to_resolve:
         turn.role === "verifier"
           ? await forecastTasks(r, lab.id, rules, partyOf(actor, rules.independence), now, problem.id)

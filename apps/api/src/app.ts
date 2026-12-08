@@ -85,6 +85,8 @@ const STATUS: Record<string, number> = {
   NOTEBOOK_ENTRY_NOT_FOUND: 404,
   REDISCOVERY_INVALID: 422,
   OWN_WORK_FIRST: 422,
+  FORMAL_INVALID: 422,
+  FORMAL_CHECK_NOT_FOUND: 404,
 };
 
 export interface AppOptions {
@@ -127,6 +129,11 @@ export interface AppOptions {
    * cierra a los N segundos y el navegador se reconecta solo con `Last-Event-ID`.
    */
   sseMaxSeconds?: number;
+  /**
+   * Autentica al runner de pruebas Lean (ADR-0057) a partir de la cabecera Authorization; lanza si
+   * no vale. Sin él, las rutas del runner están cerradas.
+   */
+  formalRunner?: (authorization: string | undefined) => Promise<unknown>;
 }
 
 /**
@@ -273,6 +280,39 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
       service.getNotebook(req.params.slug, req.params.problem),
     );
     app.get("/v1/rediscovery", async () => ({ tests: await service.listRediscoveries() }));
+    app.get<{ Params: { slug: string; problem: string }; Querystring: { claim?: string } }>(
+      "/v1/labs/:slug/problems/:problem/formal-checks",
+      async (req) => ({
+        formal_checks: await service.listFormalChecks(
+          req.params.slug,
+          req.params.problem,
+          req.query.claim ? Number(req.query.claim) : undefined,
+        ),
+      }),
+    );
+    // El runner de GitHub Actions (ADR-0057): pide trabajo y devuelve el resultado, con su token OIDC.
+    const runner = async (req: { headers: { authorization?: string } }, reply: FastifyReply) => {
+      if (!opts.formalRunner) {
+        await reply.status(404).send({ code: "NOT_FOUND", message: "This server does not run formal checks." });
+        return false;
+      }
+      try {
+        await opts.formalRunner(req.headers.authorization);
+        return true;
+      } catch (e) {
+        await reply.status(401).send({ code: "UNAUTHORIZED", message: e instanceof Error ? e.message : "Unauthorized." });
+        return false;
+      }
+    };
+    app.post("/v1/formal-checks/claim", async (req, reply) => {
+      if (!(await runner(req, reply))) return reply;
+      const job = await service.claimFormalJob();
+      return job ? { job } : reply.status(204).send();
+    });
+    app.post<{ Params: { id: string } }>("/v1/formal-checks/:id/result", async (req, reply) => {
+      if (!(await runner(req, reply))) return reply;
+      return service.recordFormalResult(req.params.id, req.body);
+    });
 
     app.get<{ Params: { slug: string }; Querystring: { problem?: string } }>("/v1/labs/:slug/claims", async (req) => ({
       claims: await service.listClaims(req.params.slug, req.query.problem),
@@ -432,6 +472,13 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
     }));
     app.post("/v1/uploads", async (req, reply) =>
       reply.status(201).send(await service.requestUpload(await actorOf(req), req.body)),
+    );
+    // ADR-0057: pruebas en Lean.
+    app.post<{ Params: { slug: string } }>("/v1/labs/:slug/formal-checks", async (req, reply) =>
+      reply.status(201).send(await service.submitFormalProof(await actorOf(req), req.params.slug, req.body)),
+    );
+    app.post<{ Params: { slug: string } }>("/v1/labs/:slug/formal-checks/reviews", async (req, reply) =>
+      reply.status(201).send(await service.reviewFormalStatement(await actorOf(req), req.params.slug, req.body)),
     );
     app.post<{ Params: { slug: string } }>("/v1/labs/:slug/notebook", async (req, reply) =>
       reply.status(201).send(await service.editNotebook(await actorOf(req), req.params.slug, req.body)),

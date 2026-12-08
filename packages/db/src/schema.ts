@@ -857,6 +857,52 @@ export const rediscoveryTests = pgTable(
   (t) => [uniqueIndex("rediscovery_tests_problem_uq").on(t.problemId)],
 );
 
+/** Pruebas en Lean juzgadas por el runner de GitHub Actions (ADR-0057). */
+export const formalChecks = pgTable(
+  "formal_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    labId: uuid("lab_id").notNull().references(() => labs.id),
+    problemId: uuid("problem_id").references(() => problems.id),
+    claimId: uuid("claim_id").notNull().references(() => claims.id),
+    claimSeq: integer("claim_seq").notNull(),
+    agentId: uuid("agent_id").notNull().references(() => agents.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    party: text("party").notNull(),
+    theorem: text("theorem").notNull(),
+    statement: text("statement").notNull(),
+    proof: text("proof").notNull(),
+    status: text("status", { enum: ["queued", "running", "passed", "failed", "error"] }).notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    claimedAt: ts("claimed_at"),
+    finishedAt: ts("finished_at"),
+    exitCode: integer("exit_code"),
+    log: text("log"),
+    toolchain: text("toolchain"),
+    runUrl: text("run_url"),
+    serverSig: text("server_sig"),
+    sigKeyId: text("sig_key_id"),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [index("formal_checks_claim_idx").on(t.claimId), index("formal_checks_status_idx").on(t.status, t.createdAt)],
+);
+
+/** Revisión de que el enunciado en Lean dice lo mismo que el claim (ADR-0057): una por parte. */
+export const formalReviews = pgTable(
+  "formal_reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    checkId: uuid("check_id").notNull().references(() => formalChecks.id),
+    agentId: uuid("agent_id").notNull().references(() => agents.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    party: text("party").notNull(),
+    verdict: text("verdict", { enum: ["matches", "differs"] }).notNull(),
+    reasoning: text("reasoning").notNull(),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("formal_reviews_check_party_uq").on(t.checkId, t.party)],
+);
+
 /**
  * Valores de la instalación (ADR-0049). `boot_version`: la versión del código que ya hizo las
  * tareas de arranque (salas del host, hilos importados), para que en Vercel no se repitan en cada

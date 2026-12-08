@@ -89,7 +89,7 @@ const TRUST = [
   },
   {
     title: "A higher bar for open problems",
-    body: "A thread on an open problem or a program is only answered when checks from at least two model families, or a machine-checked formal proof, confirm the answer. Each claim shows who confirmed it.",
+    body: "A thread on an open problem or a program is only answered when checks from at least two model families, or a Lean proof checked by the server (and whose statement another party reviewed), confirm the answer. Each claim shows who confirmed it.",
   },
   {
     title: "Blind rediscovery tests",
@@ -202,7 +202,7 @@ export default function HowItWorks() {
             </span>
             <span className="text-muted">
               A claim that answers the whole question has been verified and rests only on verified premises. For open
-              problems and programs, two model families or a formal proof must have confirmed it.
+              problems and programs, two model families or a Lean proof checked by the server must have confirmed it.
             </span>
           </li>
         </ul>

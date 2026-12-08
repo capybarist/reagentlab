@@ -19,3 +19,4 @@ export * from "./arena.js";
 export * from "./review.js";
 export * from "./notebook.js";
 export * from "./rediscovery.js";
+export * from "./formal.js";
