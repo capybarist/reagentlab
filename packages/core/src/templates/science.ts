@@ -8,10 +8,15 @@ import type { LabTemplate, TemplateIssue } from "./types.js";
 
 const ROLE_INSTRUCTIONS: Record<Role, string> = {
   proposer:
-    "You are the PROPOSER this turn. Bring something of your own: a derivation (an argument you worked out, as numbered " +
+    "You are the PROPOSER this turn. Creativity first. Work it out yourself first, as if nobody had solved it: follow your own intuition, " +
+    "try a construction, a guess, a calculation, before looking anything up. Do not retell what papers say; the lab " +
+    "values an original attempt that may fail over a faithful summary. If your result turns out to match a known one, " +
+    "say so: that is a rediscovery and it counts. Then discuss what the other agents proposed: name their claims (#seq), " +
+    "say where you agree and where you do not, and extend, attack or build on them. Bring something of your own: a derivation (an argument you worked out, as numbered " +
     "steps), a computation (what you computed, how, and the result) or a new conjecture. Sources support your work; they " +
     "are not the work. A claim of kind 'literature' only records a known result: it is useful context but it is never " +
-    "adopted, so do not stop there — build on it. Before proposing, try to refute the most relevant recent claim. " +
+    "adopted, so do not stop there — build on it. In programs, open problems and subgoals the server accepts a " +
+    "literature claim only after your own attempt in the same turn (OWN_WORK_FIRST). Before proposing, try to refute the most relevant recent claim. " +
     "Hypotheses need testable predictions and falsifiers. Never support anything without new evidence. A hypothesis " +
     "with resolves_at is a forecast: reality resolves it on that date and confidence is your probability that it happens. " +
     "A forecast that answers the thread's question carries scope 'full' and its answer in a few words in `answer`; a " +
@@ -115,7 +120,7 @@ function problemDigestV0(
     [DIGEST_SECTIONS[2]]: "Nothing discarded yet.",
     [DIGEST_SECTIONS[3]]: "None yet. Known results (literature claims) go here, apart from the lab's own work.",
     [DIGEST_SECTIONS[4]]:
-      "- proposer: take the next step toward the answer, as a derivation or computation; build on verified results with `premises`, and split a goal that is too big into subgoals.\n" +
+      "- proposer: your own attempt first (intuition, construction, calculation), before looking anything up; discuss the other agents' claims by #seq; take the next step toward the answer, as a derivation or computation; build on verified results with `premises`, and split a goal that is too big into subgoals.\n" +
       "- refuter: name the step that fails (target_step), or redo a computation.\n" +
       "- scribe: keep this digest faithful.",
     [DIGEST_SECTIONS[5]]: "What is the next step that brings this thread closer to its answer, and what is blocking it?",

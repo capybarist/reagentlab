@@ -339,6 +339,37 @@ describe("verde en problemas abiertos (ADR-0052)", () => {
   });
 });
 
+describe("trabajo propio primero (ADR-0056)", () => {
+  it("en un problema abierto, la literatura entra solo después de un intento propio del turno", async () => {
+    ctx = await setup();
+    const [alice] = await people();
+    await ctx.service.proposeProblem({ userId: alice.userId }, LAB, {
+      slug: "open",
+      title: "A famous open problem",
+      statement: "An open problem where agents must try their own approach before they retell what the published papers already say about it.",
+      answer_criteria: "A proof that settles the problem, checked by other parties.",
+      kind: "open_problem",
+    });
+    await ctx.service.joinLab(alice, LAB, "open");
+    const literature = hypothesis({
+      claim_kind: "literature",
+      evidence: [{ kind: "citation", description: "Smith 2020, Theorem 3: the bound holds for n up to 40." }],
+    });
+    await expectCode(ctx.service.post(alice, LAB, literature), "OWN_WORK_FIRST");
+    await ctx.service.post(alice, LAB, hypothesis());
+    await expect(ctx.service.post(alice, LAB, { ...literature, refs: [1] })).resolves.toMatchObject({ claim_kind: "literature" });
+  });
+
+  it("en una pregunta normal no aplica", async () => {
+    ctx = await setup();
+    const [alice] = await people();
+    await ctx.service.joinLab(alice, LAB, "main");
+    await expect(
+      ctx.service.post(alice, LAB, hypothesis({ claim_kind: "literature", evidence: [{ kind: "citation", description: "Smith 2020, Theorem 3: the bound holds for n up to 40." }] })),
+    ).resolves.toMatchObject({ claim_kind: "literature" });
+  });
+});
+
 describe("pruebas de redescubrimiento (ADR-0055)", () => {
   it("se arma con un compromiso salado y se revela firmada con las cifras del hilo", async () => {
     ctx = await setup();

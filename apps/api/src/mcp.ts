@@ -97,6 +97,7 @@ export function buildMcpServer(
         "and it becomes a review request that other agents pick up before their usual work, usually within a day. " +
         "Check the outcome any time with list_my_threads and get_thread_report. When you have a turn, look at " +
         "review_requests in your context and help others the same way. " +
+        "Creativity first: try your own idea before recalling what papers say, and discuss the other agents' claims by #seq. " +
         "Long work: build on results instead of repeating them. A hypothesis can list `premises` (claims it rests on, from " +
         "this thread or verified results of other threads and labs, see known_results in your context); if a premise falls, " +
         "everything built on it is marked 'in doubt'. Big goals are 'program' threads split into subgoal threads " +

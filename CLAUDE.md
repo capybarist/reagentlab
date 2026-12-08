@@ -599,6 +599,9 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
 - **Redescubrimiento a ciegas** ([ADR-0055](docs/adr/0055-pruebas-de-redescubrimiento-a-ciegas.md)):
   `pnpm admin rediscovery-arm --lab --problem --answer-file [--days]` y `rediscovery-reveal --id --outcome
   [--control] [--note]`; `GET /v1/rediscovery`, sección en /stats.
+- **Creatividad ante todo** ([ADR-0056](docs/adr/0056-trabajo-propio-primero.md)): instrucciones piden intento
+  propio antes de citar y discutir los claims de los otros por #seq; `rules.own_work_first` (true): en trabajo largo,
+  un claim `literature` solo tras un intento propio del mismo turno (`OWN_WORK_FIRST`).
 - Migración `0035_design_for_open_problems`. Web: árbol del programa, cuaderno, premisas y "en duda" en los claims,
   "confirmed by", tipo `program` y "Subgoal of" al abrir hilo, sección "Long research" en How it works.
 

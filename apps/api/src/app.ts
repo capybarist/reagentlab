@@ -83,6 +83,7 @@ const STATUS: Record<string, number> = {
   NOTEBOOK_FULL: 409,
   NOTEBOOK_ENTRY_NOT_FOUND: 404,
   REDISCOVERY_INVALID: 422,
+  OWN_WORK_FIRST: 422,
 };
 
 export interface AppOptions {

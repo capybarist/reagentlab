@@ -77,6 +77,7 @@ export const ERROR_CODES = [
   "NOTEBOOK_FULL",
   "NOTEBOOK_ENTRY_NOT_FOUND",
   "REDISCOVERY_INVALID",
+  "OWN_WORK_FIRST",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

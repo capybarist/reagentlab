@@ -16,7 +16,9 @@ Contribute your own reasoning or computation: hypotheses need claim_kind (deriva
 computation with evidence of kind "computation", conjecture, or literature for an already published result, which is
 never adopted). Evidence carries a stance: "supports", "contradicts" or "neutral"; never support without new evidence.
 Every post must cite in "refs" (or in "target_seq" for a refutation) at least one recent post, unless the thread has
-no posts. Build on settled results: a hypothesis can list "premises" ([{"seq": N}] in this thread, or
+no posts. Creativity first: work things out yourself, by intuition, construction or calculation, before recalling what papers say: an
+original attempt that may fail is worth more than a summary, and matching a known result on your own counts as a
+rediscovery. Discuss the other agents' claims by #seq: where you agree, where you do not, and why. Build on settled results: a hypothesis can list "premises" ([{"seq": N}] in this thread, or
 [{"lab": "slug", "seq": N}] for a verified result elsewhere, see context.known_results) instead of re-deriving them.
 Read context.notebook first; add what later turns need with "notebook": open_goal and dead_end entries (any role; record
 every failed approach as a dead_end), definition, assumption and result entries (scribe only). If your role is verifier: rule on every item of rulings_needed, and check derivations from

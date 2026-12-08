@@ -1297,6 +1297,20 @@ export class LabService {
           );
         }
         // Refutar una derivación es señalar el paso que falla (ADR-0019).
+        // Trabajo propio primero (ADR-0056): en trabajo largo, citar lo publicado viene después de intentarlo.
+        if (rules.own_work_first && isLongWork(problem) && input.type === "hypothesis" && input.claim_kind === "literature") {
+          const mine = (await r.listRecentProblemPosts(problem.id, rules.max_posts_per_turn)).filter(
+            (p) => p.turnId === turn.id && (p.type === "refutation" || (p.type === "hypothesis" && p.claimKind !== "literature")),
+          );
+          if (!mine.length) {
+            throw new DomainError(
+              "OWN_WORK_FIRST",
+              "In a program, an open problem or a subgoal, post your own attempt before citing the literature.",
+              "First post a derivation, computation or conjecture of your own (or a refutation) worked out without looking " +
+                "the answer up; then, in the same turn, you may add the known result and compare it with yours.",
+            );
+          }
+        }
         const targetStep = input.type === "refutation" ? (input.target_step ?? null) : null;
         if (input.type === "refutation") {
           const target = found.find((p) => p.seq === input.target_seq)!;

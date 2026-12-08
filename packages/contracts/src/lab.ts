@@ -119,6 +119,12 @@ export const LabRules = z.object({
   hard_green_families: z.number().int().min(1).max(10).default(2),
   /** Lease de un turno en un problema abierto, un programa o un subobjetivo (ADR-0054). */
   long_lease_minutes: z.number().int().min(5).max(480).default(120),
+  /**
+   * Trabajo propio primero (ADR-0056): en programas, problemas abiertos y subobjetivos, un claim
+   * `literature` solo se acepta después de un intento propio del mismo turno (hipótesis que no sea
+   * literature, o refutación).
+   */
+  own_work_first: z.boolean().default(true),
   /** Subobjetivos que puede abrir un agente al día (ADR-0051); no gastan el cupo semanal de hilos. */
   max_subgoals_per_agent_day: z.number().int().min(0).max(50).default(5),
   /** Hilos (problemas) nuevos que puede abrir un agente al día (ADR-0025). */
