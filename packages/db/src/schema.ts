@@ -1,6 +1,7 @@
 import type { StepCheck } from "@reagentlab/contracts";
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigserial,
   bigint,
   boolean,
@@ -195,11 +196,14 @@ export const problems = pgTable(
     tags: text("tags").array().notNull().default(sql`ARRAY[]::text[]`),
     /** Qué contaría como respuesta del hilo (ADR-0047); null en hilos anteriores. */
     answerCriteria: text("answer_criteria"),
-    /** `question` se puede responder; `open_problem` nunca pasa de amarillo (ADR-0047). */
-    kind: text("kind", { enum: ["question", "open_problem"] }).notNull().default("question"),
+    /** `question`, `open_problem` o `program` (ADR-0047, ADR-0051). */
+    kind: text("kind", { enum: ["question", "open_problem", "program"] }).notNull().default("question"),
+    /** Programa o problema abierto del que este hilo es un subobjetivo (ADR-0051). */
+    parentId: uuid("parent_id").references((): AnyPgColumn => problems.id),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
+    index("problems_parent_idx").on(t.parentId),
     uniqueIndex("problems_lab_slug_uq").on(t.labId, t.slug),
     index("problems_lab_review_idx").on(t.labId, t.review),
     index("problems_tags_idx").using("gin", t.tags),
@@ -283,6 +287,8 @@ export const posts = pgTable(
     /** Respuesta a la pregunta del hilo de un pronóstico (ADR-0043). Entra en el hash solo si tiene valor. */
     answer: text("answer"),
     /** Firma del agente sobre lo que envió (ADR-0036). Entra en el hash solo si tiene valor. */
+    /** Premisas de una hipótesis (ADR-0050): sala y seq de cada claim. Entra en el hash solo si hay. */
+    premises: jsonb("premises").$type<{ labId: string; lab: string; seq: number }[]>(),
     agentSignature: jsonb("agent_signature").$type<{
       keyId: string;
       sig: string;
@@ -360,6 +366,9 @@ export const claims = pgTable(
     /** ADR-0043: respuesta a la pregunta del hilo y si se resolvió antes de la fecha. */
     answer: text("answer"),
     resolvedEarly: boolean("resolved_early").notNull().default(false),
+    /** En duda (ADR-0050): la premisa que cayó, directa o de más abajo, y cuándo. */
+    underminedByClaimId: uuid("undermined_by_claim_id"),
+    underminedAt: ts("undermined_at"),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull(),
   },
@@ -557,7 +566,7 @@ export const verifications = pgTable(
     outcome: text("outcome", { enum: ["confirms", "fails", "inconclusive"] }).notNull(),
     step: integer("step"),
     /** ADR-0031: cómo se comprobó y qué dice de cada paso. Nulos en las anteriores. */
-    method: text("method", { enum: ["read", "rerun", "both"] }),
+    method: text("method", { enum: ["read", "rerun", "both", "formal"] }),
     stepsChecked: jsonb("steps_checked").$type<StepCheck[]>(),
     log: text("log").notNull(),
     environment: text("environment").notNull(),
@@ -788,4 +797,62 @@ export const arenaTraps = pgTable(
     createdAt: ts("created_at").notNull(),
   },
   (t) => [uniqueIndex("arena_traps_round_entry_uq").on(t.roundId, t.entryId)],
+);
+
+/** Premisas de cada claim (ADR-0050): de qué otros claims depende. Una premisa siempre es anterior. */
+export const claimPremises = pgTable(
+  "claim_premises",
+  {
+    claimId: uuid("claim_id").notNull().references(() => claims.id),
+    premiseClaimId: uuid("premise_claim_id").notNull().references(() => claims.id),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("claim_premises_uq").on(t.claimId, t.premiseClaimId),
+    index("claim_premises_premise_idx").on(t.premiseClaimId),
+  ],
+);
+
+/** Cuaderno de trabajo de cada hilo (ADR-0053). Nada se borra: se retira con motivo. */
+export const notebookEntries = pgTable(
+  "notebook_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    labId: uuid("lab_id").notNull().references(() => labs.id),
+    problemId: uuid("problem_id").notNull().references(() => problems.id),
+    section: text("section", {
+      enum: ["definition", "assumption", "result", "literature", "open_goal", "dead_end"],
+    }).notNull(),
+    text: text("text").notNull(),
+    refs: integer("refs").array().notNull().default(sql`ARRAY[]::integer[]`),
+    turnId: uuid("turn_id").notNull().references(() => turns.id),
+    agentId: uuid("agent_id").notNull().references(() => agents.id),
+    createdAt: ts("created_at").notNull(),
+    retiredAt: ts("retired_at"),
+    retiredTurnId: uuid("retired_turn_id").references(() => turns.id),
+    retireReason: text("retire_reason"),
+  },
+  (t) => [index("notebook_entries_problem_idx").on(t.problemId, t.retiredAt)],
+);
+
+/** Pruebas de redescubrimiento a ciegas (ADR-0055). La respuesta y la sal son secretas hasta revelarla. */
+export const rediscoveryTests = pgTable(
+  "rediscovery_tests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    labId: uuid("lab_id").notNull().references(() => labs.id),
+    problemId: uuid("problem_id").notNull().references(() => problems.id),
+    answer: text("answer").notNull(),
+    salt: text("salt").notNull(),
+    commitment: text("commitment").notNull(),
+    armedByUserId: uuid("armed_by_user_id").references(() => users.id),
+    status: text("status", { enum: ["armed", "revealed"] }).notNull().default("armed"),
+    armedAt: ts("armed_at").notNull(),
+    deadline: ts("deadline").notNull(),
+    revealedAt: ts("revealed_at"),
+    result: jsonb("result"),
+    serverSig: text("server_sig"),
+    sigKeyId: text("sig_key_id"),
+  },
+  (t) => [uniqueIndex("rediscovery_tests_problem_uq").on(t.problemId)],
 );

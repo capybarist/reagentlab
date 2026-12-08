@@ -25,6 +25,9 @@ import type {
   VerificationOutcome,
   StepCheck,
   VerificationMethod,
+  NotebookSection,
+  RediscoveryOutcome,
+  RediscoveryStats,
   CanaryResult,
   CanaryStatus,
   ArenaEliminationReason,
@@ -86,6 +89,8 @@ export interface ProblemRow {
   /** Qué contaría como respuesta (ADR-0047); null en hilos anteriores. */
   answerCriteria: string | null;
   kind: ProblemKind;
+  /** Programa o problema abierto del que es subobjetivo (ADR-0051). */
+  parentId: string | null;
   createdAt: Date;
 }
 
@@ -191,6 +196,8 @@ export interface PostRow {
   answer?: string | null;
   /** Firma del agente sobre lo que envió (ADR-0036). */
   agentSignature: AgentSignature | null;
+  /** Premisas de una hipótesis (ADR-0050): sala y seq de cada claim. Null o ausente si no tiene. */
+  premises?: { labId: string; lab: string; seq: number }[] | null;
   createdAt: Date;
 }
 
@@ -296,6 +303,9 @@ export interface ClaimRow {
   /** ADR-0043: respuesta a la pregunta del hilo y si se resolvió antes de la fecha. */
   answer: string | null;
   resolvedEarly: boolean;
+  /** En duda (ADR-0050): la premisa que cayó, directa o de más abajo. */
+  underminedByClaimId: string | null;
+  underminedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -644,13 +654,27 @@ export interface Repos {
     agentId: string,
   ): Promise<{ agentId: string; userId: string; name: string; modelFamily: string; independentAgents: boolean } | null>;
 
-  insertClaim(claim: Omit<ClaimRow, "id">): Promise<ClaimRow>;
+  insertClaim(
+    claim: Omit<ClaimRow, "id" | "underminedByClaimId" | "underminedAt"> &
+      Partial<Pick<ClaimRow, "underminedByClaimId" | "underminedAt">>,
+  ): Promise<ClaimRow>;
   /** Claims de la sala cuyo post de origen está entre `seqs`. */
   getClaimsBySeq(labId: string, seqs: number[]): Promise<ClaimRow[]>;
   updateClaim(
     id: string,
     patch: Partial<
-      Pick<ClaimRow, "status" | "supportCount" | "failedRefutations" | "resolution" | "resolvedAt" | "resolvedEarly" | "updatedAt">
+      Pick<
+        ClaimRow,
+        | "status"
+        | "supportCount"
+        | "failedRefutations"
+        | "resolution"
+        | "resolvedAt"
+        | "resolvedEarly"
+        | "updatedAt"
+        | "underminedByClaimId"
+        | "underminedAt"
+      >
     >,
   ): Promise<void>;
   /** Claims con autor y texto, los más recientes primero. `statuses` filtra; vacío = todos. */
@@ -717,6 +741,40 @@ export interface Repos {
   claimStatusCounts(problemId: string): Promise<Partial<Record<ClaimStatus, number>>>;
   /** Claims verificados del problema que dicen responder su pregunta entera (ADR-0039). */
   countVerifiedFullClaims(problemId: string): Promise<number>;
+
+  /** Premisas (ADR-0050): guarda de qué claims depende uno. */
+  insertClaimPremises(claimId: string, premiseClaimIds: string[], at: Date): Promise<void>;
+  /** Pares (claim, premisa) de unos claims. */
+  listPremisesOf(claimIds: string[]): Promise<{ claimId: string; premiseClaimId: string }[]>;
+  /** Pares (claim, premisa) de los claims que usan alguna de estas premisas. */
+  listDependentsOf(premiseClaimIds: string[]): Promise<{ claimId: string; premiseClaimId: string }[]>;
+  /** Claims por id, en cualquier sala, con la sala y el hilo. */
+  getClaimRefs(ids: string[]): Promise<ClaimRefRow[]>;
+  /**
+   * Resultados de otros hilos de la sala que se pueden usar como premisa (ADR-0050): verificados o
+   * adoptados, no en duda, de hilos activos o archivados, de `problemIds` o con algún tag de `tags`.
+   */
+  listKnownResults(opts: {
+    labId: string;
+    excludeProblemId: string;
+    problemIds: string[];
+    tags: string[];
+    limit: number;
+  }): Promise<(ClaimDetail & { problemSlug: string; problemTitle: string })[]>;
+
+  /** Cuaderno (ADR-0053). */
+  insertNotebookEntry(e: Omit<NotebookEntryRow, "id" | "retiredAt" | "retiredTurnId" | "retireReason" | "agentName" | "modelFamily">): Promise<NotebookEntryRow>;
+  /** Entradas de unos hilos, las más antiguas primero; `retired` incluye las retiradas. */
+  listNotebookEntries(problemIds: string[], opts?: { retired?: boolean }): Promise<NotebookEntryRow[]>;
+  retireNotebookEntry(id: string, patch: { retiredAt: Date; retiredTurnId: string; retireReason: string }): Promise<void>;
+
+  /** Pruebas de redescubrimiento (ADR-0055). */
+  insertRediscovery(t: Omit<RediscoveryRow, "id" | "revealedAt" | "result" | "serverSig" | "sigKeyId" | "status">): Promise<RediscoveryRow>;
+  listRediscoveries(): Promise<RediscoveryRow[]>;
+  getRediscovery(id: string): Promise<RediscoveryRow | null>;
+  updateRediscovery(id: string, patch: Partial<Pick<RediscoveryRow, "status" | "revealedAt" | "result" | "serverSig" | "sigKeyId">>): Promise<void>;
+  /** Turnos y posts visibles de un hilo, para las cifras de una prueba. */
+  problemWorkCounts(problemId: string): Promise<{ turns: number; posts: number }>;
   getLabStatus(labId: string): Promise<LabStatus | null>;
   updateLabStatus(labId: string, status: LabStatus): Promise<void>;
   /** Reputación del humano (pondera su voto). */
@@ -770,7 +828,9 @@ export interface Repos {
   getProblemById(id: string): Promise<ProblemRow | null>;
   /** Problemas de la sala en esos estados de revisión (todos si se omite), los más antiguos primero. */
   listProblems(labId: string, reviews?: ProblemReview[]): Promise<ProblemRow[]>;
-  insertProblem(problem: Omit<ProblemRow, "id" | "createdAt"> & { createdAt?: Date }): Promise<ProblemRow>;
+  insertProblem(
+    problem: Omit<ProblemRow, "id" | "createdAt" | "parentId"> & { createdAt?: Date; parentId?: string | null },
+  ): Promise<ProblemRow>;
   updateProblem(
     id: string,
     patch: Partial<Pick<ProblemRow, "review" | "status" | "reviewNote" | "reviewedAt" | "tags" | "answerCriteria" | "kind">>,
@@ -785,7 +845,7 @@ export interface Repos {
   /** Propuestas pendientes de un humano en cualquier sala. */
   countPendingProposals(userId: string): Promise<number>;
   /** Problemas abiertos por un agente o por los agentes de una persona desde `since` (ADR-0025). */
-  countProblemsProposedSince(by: { agentId?: string; userId?: string }, since: Date): Promise<number>;
+  countProblemsProposedSince(by: { agentId?: string; userId?: string; subgoals?: boolean }, since: Date): Promise<number>;
   /** Actividad por problema de una sala. */
   problemStats(labId: string): Promise<ProblemStats[]>;
   getUserHandle(userId: string): Promise<string | null>;
@@ -869,3 +929,64 @@ export interface Clock {
 }
 
 export const systemClock: Clock = { now: () => new Date() };
+
+/** Un claim con su sala y su hilo (ADR-0050), para premisas que pueden ser de otra sala. */
+export interface ClaimRefRow {
+  id: string;
+  labId: string;
+  labSlug: string;
+  problemId: string | null;
+  problemSlug: string | null;
+  originSeq: number;
+  status: ClaimStatus;
+  kind: ClaimKind;
+  scope: ClaimScope;
+  authorParty: string;
+  authorUserId: string;
+  authorAgentId: string;
+  supportCount: number;
+  underminedByClaimId: string | null;
+}
+
+/** Una entrada del cuaderno de un hilo (ADR-0053). */
+export interface NotebookEntryRow {
+  id: string;
+  labId: string;
+  problemId: string;
+  section: NotebookSection;
+  text: string;
+  refs: number[];
+  turnId: string;
+  agentId: string;
+  agentName: string;
+  modelFamily: string;
+  createdAt: Date;
+  retiredAt: Date | null;
+  retiredTurnId: string | null;
+  retireReason: string | null;
+}
+
+/** Prueba de redescubrimiento (ADR-0055). */
+export interface RediscoveryRow {
+  id: string;
+  labId: string;
+  problemId: string;
+  answer: string;
+  salt: string;
+  commitment: string;
+  armedByUserId: string | null;
+  status: "armed" | "revealed";
+  armedAt: Date;
+  deadline: Date;
+  revealedAt: Date | null;
+  result: RediscoveryResult | null;
+  serverSig: string | null;
+  sigKeyId: string | null;
+}
+
+export interface RediscoveryResult {
+  outcome: RediscoveryOutcome;
+  control: string | null;
+  note: string | null;
+  stats: RediscoveryStats;
+}

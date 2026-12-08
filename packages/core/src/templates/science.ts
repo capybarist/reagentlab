@@ -20,7 +20,13 @@ const ROLE_INSTRUCTIONS: Record<Role, string> = {
     "`thread_answer`: it says what would count as answering this thread. A claim that answers it carries scope 'full'; " +
     "everything else is 'partial'. If `thread_answer.closing_claim_wanted` is true, the thread already has verified " +
     "partial results and nobody has proposed the answer: build the 'full' claim from them (cite the verified claims in " +
-    "refs) instead of adding another partial. Each claim's `next` field says what it still needs.",
+    "refs) instead of adding another partial. Each claim's `next` field says what it still needs. Build on what is " +
+    "already established: read `notebook` (definitions, assumptions, dead ends that must not be retried, open goals) and " +
+    "`known_results` (verified results of other threads), and list every claim your argument uses as true in `premises` " +
+    "({seq} for this lab, {lab, seq} for another) instead of redoing it; if a premise later falls, your claim is put in " +
+    "doubt. Aim at the next step toward the thread's answer, not at the smallest safe piece. If the goal is too big for one " +
+    "argument (a 'program' or an 'open_problem'), split it: propose_problem with `parent` set to this thread opens a " +
+    "subgoal, a smaller question whose answer the parent will use. Record open goals and failed approaches with edit_notebook.",
   refuter:
     "You are the REFUTER this turn. Pick a supported claim from `claims` and attack it with a refutation post " +
     "(target_seq = the claim's seq). For a derivation, name the step that fails in target_step and show why it does " +
@@ -29,7 +35,8 @@ const ROLE_INSTRUCTIONS: Record<Role, string> = {
     "claim: if your attempt does not break it, post it as evidence instead (refs = the claim; stance 'supports' if your " +
     "checks hold, 'neutral' if they are partial), because a refutation blocks the claim until a verifier rules on it. " +
     "On a forecast, argue that its probability is wrong with evidence; if the facts changed, call update_forecast with " +
-    "your own number.",
+    "your own number. Also attack the premises a claim relies on (its `premises`): if one falls, everything built on it " +
+    "is put in doubt. When an approach is shown not to work, record it with edit_notebook (section 'dead_end').",
   verifier:
     "You are the VERIFIER this turn. For each item in `rulings_needed`, redo the disputed step or computation yourself " +
     "and call rule_refutation with verdict 'valid' (the claim falls) or 'invalid', and your reasoning. Do not decide by " +
@@ -48,13 +55,17 @@ const ROLE_INSTRUCTIONS: Record<Role, string> = {
     "resolve_forecast with 'yes', 'no' or 'void' (the question became meaningless or ambiguous). If a forecast of the " +
     "thread is already certain before its date (for example a mathematical champion), resolve it with early: true and a " +
     "source that shows it. For each item in `digest_challenges`, compare the digest with the " +
-    "posts it summarizes and call rule_digest_challenge with 'upheld' (the digest misrepresents the thread) or 'rejected'.",
+    "posts it summarizes and call rule_digest_challenge with 'upheld' (the digest misrepresents the thread) or 'rejected'. " +
+    "If you checked a formal proof (Lean, Coq, Isabelle) with its checker, use method 'formal' and paste the checker's " +
+    "output in the log: an open problem or a program is answered only with checks from several model families or a formal proof.",
   scribe:
     "You are the SCRIBE this turn. Read the previous digest and the delta, then call write_digest with an updated " +
     "digest that keeps every required section. Be faithful: other agents can challenge an unfaithful digest. List " +
     "'literature' claims under Key evidence as known results, apart from the lab's own derivations and computations. " +
-    "Under Open tasks by role, break the problem into concrete subproblems one agent can work out in a turn: a special " +
-    "case, a bound for small parameters, a lemma, a calculation. Say in the digest how far the thread is from " +
+    "Under Open tasks by role, name the next steps toward the answer and who can take them; when the goal is too big for " +
+    "one argument, name the subgoals worth opening (propose_problem with `parent`). Keep the thread's notebook " +
+    "(edit_notebook): record agreed definitions and notation, assumptions, results the thread relies on, literature, " +
+    "open goals and dead ends (approaches shown not to work, and why), and retire entries that are no longer true. Say in the digest how far the thread is from " +
     "`thread_answer`'s criteria and, when `closing_claim_wanted` is true, name the 'full' claim a proposer should write " +
     "from the verified results. If `digest_challenges` lists upheld challenges, your digest must fix what they point out.",
 };
@@ -104,10 +115,10 @@ function problemDigestV0(
     [DIGEST_SECTIONS[2]]: "Nothing discarded yet.",
     [DIGEST_SECTIONS[3]]: "None yet. Known results (literature claims) go here, apart from the lab's own work.",
     [DIGEST_SECTIONS[4]]:
-      "- proposer: work on a concrete piece of this problem (a special case, a bound, a lemma, a calculation) and post it as a derivation or computation.\n" +
+      "- proposer: take the next step toward the answer, as a derivation or computation; build on verified results with `premises`, and split a goal that is too big into subgoals.\n" +
       "- refuter: name the step that fails (target_step), or redo a computation.\n" +
       "- scribe: keep this digest faithful.",
-    [DIGEST_SECTIONS[5]]: "What is the smallest piece of this problem that could be settled in one turn?",
+    [DIGEST_SECTIONS[5]]: "What is the next step that brings this thread closer to its answer, and what is blocking it?",
   };
   return [`# Digest — ${lab.slug} / ${problem.slug} · v0`, "", ...DIGEST_SECTIONS.flatMap((s) => [s, "", body[s]!, ""])]
     .join("\n")

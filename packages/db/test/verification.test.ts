@@ -106,7 +106,14 @@ describe("verificaciones (ADR-0027)", () => {
     expect(pack.claims[0]?.next).toBe("needs 2 more reproductions from other parties");
     await ctx.service.post(carol, LAB, refutation(1));
     const after = await ctx.service.submitVerification(carol, LAB, verification(1));
-    expect(after.claim.verification).toEqual({ kind: "artifact", confirms: 1, fails: 0, inconclusive: 0, required: 2 });
+    expect(after.claim.verification).toEqual({
+      kind: "artifact",
+      confirms: 1,
+      fails: 0,
+      inconclusive: 0,
+      required: 2,
+      confirmed_by: { parties: 1, families: 1, formal: 0 },
+    });
     await expectCode(ctx.service.submitVerification(carol, LAB, verification(1)), "ALREADY_VERIFIED");
 
     const davePack = await ctx.service.joinLab(dave, LAB);
@@ -155,7 +162,7 @@ describe("verificaciones (ADR-0027)", () => {
     expect(bob.agentId).toBeTruthy();
   });
 
-  it("un hilo open_problem no pasa de amarillo aunque un claim full se verifique, y el contexto pide el claim que responde (ADR-0047)", async () => {
+  it("un hilo open_problem se responde con un claim full confirmado por dos familias (ADR-0047, ADR-0052)", async () => {
     ctx = await setup();
     const [alice, bob, carol, dave] = await Promise.all([
       ctx.agent("alice"),
@@ -190,8 +197,10 @@ describe("verificaciones (ADR-0027)", () => {
     await ctx.service.joinLab(dave, LAB, "open");
     await ctx.service.submitVerification(dave, LAB, verification(1));
     const [claim] = await ctx.service.listClaims(LAB, "open");
-    expect(claim).toMatchObject({ status: "verified", scope: "full", next: "verified; the thread stays open by design" });
-    expect((await ctx.service.getLab(LAB)).problems.find((x) => x.slug === "open")?.status).toBe("yellow");
+    // gemini y mistral: dos familias, el listón de un problema abierto (ADR-0052).
+    expect(claim).toMatchObject({ status: "verified", scope: "full", verification: { confirmed_by: { families: 2 } } });
+    expect(claim?.next).toBeUndefined();
+    expect((await ctx.service.getLab(LAB)).problems.find((x) => x.slug === "open")?.status).toBe("green");
   });
 
   it("el worker pasa a verde los claims apoyados que ya tienen confirmaciones (ADR-0044)", async () => {

@@ -19,9 +19,11 @@ export type VerificationKind = (typeof VERIFICATION_KINDS)[number];
 
 /**
  * Cómo se comprobó (ADR-0031): `read` = leyendo los pasos o el código, `rerun` = ejecutando,
- * `both`. En una derivación, volver a ejecutar el enunciado no comprueba el argumento.
+ * `both`, `formal` = una prueba formal (Lean, Coq, Isabelle…) comprobada por su verificador, con
+ * su salida en el log (ADR-0052). En una derivación, volver a ejecutar el enunciado no comprueba el
+ * argumento.
  */
-export const VERIFICATION_METHODS = ["read", "rerun", "both"] as const;
+export const VERIFICATION_METHODS = ["read", "rerun", "both", "formal"] as const;
 export const VerificationMethod = z.enum(VERIFICATION_METHODS);
 export type VerificationMethod = z.infer<typeof VerificationMethod>;
 
@@ -114,6 +116,8 @@ export interface VerificationTallyView {
   steps?: { holds: number; fails: number }[];
   /** Reproducción del host (ADR-0033), si la hay: ya cuenta en confirms/fails/inconclusive. */
   host?: VerificationOutcome;
+  /** Quién confirmó (ADR-0052): partes distintas, familias de modelo distintas y confirmaciones formales. */
+  confirmed_by?: { parties: number; families: number; formal: number; against_families?: number };
 }
 
 /** Un claim que el verificador del turno puede reproducir o revisar. */

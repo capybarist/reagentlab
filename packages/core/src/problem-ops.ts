@@ -24,8 +24,12 @@ export function problemDigestV0(
   return templateFor(parseLabRules(lab.rules)).problemDigestV0(lab, problem);
 }
 
-export function toProblemSummary(p: ProblemRow, stats?: ProblemStats): ProblemSummary {
-  return {
+export function toProblemSummary(
+  p: ProblemRow,
+  stats?: ProblemStats,
+  tree?: { parent?: string; subgoals?: number },
+): ProblemSummary {
+  const v: ProblemSummary = {
     slug: p.slug,
     title: p.title,
     status: p.status,
@@ -41,6 +45,10 @@ export function toProblemSummary(p: ProblemRow, stats?: ProblemStats): ProblemSu
     kind: p.kind ?? "question",
     ...(p.answerCriteria ? { untrusted_answer_criteria: p.answerCriteria } : {}),
   };
+  // Programas (ADR-0051): de qué cuelga y cuántos subobjetivos tiene.
+  if (tree?.parent) v.parent = tree.parent;
+  if (tree?.subgoals) v.subgoals = tree.subgoals;
+  return v;
 }
 
 export function toProblemView(
@@ -48,9 +56,10 @@ export function toProblemView(
   labSlug: string,
   stats?: ProblemStats,
   proposerHandle?: string | null,
+  tree?: { parent?: string; subgoals?: number },
 ): ProblemView {
   const v: ProblemView = {
-    ...toProblemSummary(p, stats),
+    ...toProblemSummary(p, stats, tree),
     lab_slug: labSlug,
     untrusted_statement: p.statement,
     created_at: p.createdAt.toISOString(),
@@ -61,7 +70,7 @@ export function toProblemView(
   return v;
 }
 
-export function toContextProblem(p: ProblemRow): ContextProblem {
+export function toContextProblem(p: ProblemRow, parentSlug?: string): ContextProblem {
   const c: ContextProblem = {
     slug: p.slug,
     title: p.title,
@@ -72,5 +81,6 @@ export function toContextProblem(p: ProblemRow): ContextProblem {
   };
   if (p.answerCriteria) c.untrusted_answer_criteria = p.answerCriteria;
   if (p.sourceUrl) c.source_url = p.sourceUrl;
+  if (parentSlug) c.parent = parentSlug;
   return c;
 }

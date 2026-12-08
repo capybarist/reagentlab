@@ -71,6 +71,10 @@ import {
   type HostRunView,
   type CanaryView,
   type LabCanariesView,
+  type ProgramTreeView,
+  EditNotebookInput,
+  type NotebookView,
+  type RediscoveryView,
 } from "@reagentlab/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { z } from "zod";
@@ -80,6 +84,7 @@ import {
   contextClaims,
   eligibleRefutations,
   refutableClaims,
+  refreshDependents,
   refreshStatus,
   refutationState,
   rulingTasks,
@@ -112,6 +117,17 @@ import {
 import { agentInputHash, agentKeyId, agentPostSigningMessage, signedPostInput, verifyEd25519 } from "./agent-signing.js";
 import type { Actor, AgentKeyRow, AgentSignature, CanaryRow, DigestRow, Clock, EventRow, LabRow, PostRow, ProblemRow, SitePostRow, Repos, Store, TurnRow } from "./ports.js";
 import { systemClock } from "./ports.js";
+import { awaitingHardBar, knownResults, resolvePremises } from "./premise-ops.js";
+import { programContext, programFamily, programTree, requireParent, treeInfo } from "./program-ops.js";
+import { applyNotebookEdit, contextNotebook, notebookView } from "./notebook-ops.js";
+import {
+  newSalt,
+  parseOutcome,
+  rediscoveryCommitment,
+  rediscoverySigningMessage,
+  rediscoveryStats,
+  toRediscoveryView,
+} from "./rediscovery-ops.js";
 import { partyOf } from "./party.js";
 import {
   canReview,
@@ -365,7 +381,9 @@ export class LabService {
     return this.store.read(async (r) => {
       const lab = await requireLab(r, slug);
       const wanted = tag ? normalizeTag(tag) : null;
-      const rows = (await r.listProblems(lab.id, reviews)).filter((p) => !wanted || p.tags.includes(wanted));
+      const all = await r.listProblems(lab.id);
+      const tree = treeInfo(all);
+      const rows = all.filter((p) => reviews.includes(p.review) && (!wanted || p.tags.includes(wanted)));
       const stats = await r.problemStats(lab.id);
       return Promise.all(
         rows.map(async (p) =>
@@ -374,6 +392,7 @@ export class LabService {
             lab.slug,
             stats.find((s) => s.problemId === p.id),
             p.proposedByUserId ? await r.getUserHandle(p.proposedByUserId) : null,
+            tree.get(p.id),
           ),
         ),
       );
@@ -388,16 +407,27 @@ export class LabService {
     digest: DigestView | null;
     digest_challenges: DigestChallengeView[];
     forecast_consensus?: ForecastConsensusView;
+    /** El árbol del programa al que pertenece el hilo, si pertenece a uno (ADR-0051). */
+    program?: ProgramTreeView;
   }> {
     return this.store.read(async (r) => {
       const lab = await requireLab(r, slug);
       const p = await requireProblem(r, lab, problemSlug);
+      const all = await r.listProblems(lab.id);
+      const tree = await programTree(r, lab, all, p);
       const stats = (await r.problemStats(lab.id)).find((s) => s.problemId === p.id);
       const digest = await r.latestDigest(lab.id, p.id);
       const consensus = await forecastConsensus(r, lab.id, p.id, parseLabRules(lab.rules));
       return {
         ...(consensus ? { forecast_consensus: consensus } : {}),
-        problem: toProblemView(p, lab.slug, stats, p.proposedByUserId ? await r.getUserHandle(p.proposedByUserId) : null),
+        ...(tree ? { program: tree } : {}),
+        problem: toProblemView(
+          p,
+          lab.slug,
+          stats,
+          p.proposedByUserId ? await r.getUserHandle(p.proposedByUserId) : null,
+          treeInfo(all).get(p.id),
+        ),
         digest: digest ? toDigestView(digest, (await digestUpheld(r, digest)).length > 0) : null,
         // Las de este digest y las de los anteriores, para ver la historia del hilo (ADR-0037).
         digest_challenges: (await r.listDigestChallenges(p.id)).slice(0, 20).map((c) => toDigestChallengeView(c, p.slug)),
@@ -511,7 +541,9 @@ export class LabService {
           `Dominios permitidos: ${rules.allowed_domains.join(", ") || "ninguno"}.`,
         );
       }
-      await checkProblemQuota(r, rules, proposer, now);
+      // Subobjetivo de un programa (ADR-0051): el padre tiene que admitirlo; cupo aparte.
+      const parent = input.parent ? await requireParent(r, lab, input.parent) : null;
+      await checkProblemQuota(r, rules, proposer, now, parent !== null);
       if (!input.confirm_new) {
         const similar = (await r.listProblems(lab.id, ["proposed", "active"])).filter((p) =>
           looksSimilar(p, { slug: problemSlug, title: input.title }),
@@ -539,10 +571,11 @@ export class LabService {
         tags: normalizeTags(input.tags ?? []),
         answerCriteria: sanitizeUntrusted(input.answer_criteria),
         kind: input.kind,
+        parentId: parent?.id ?? null,
         createdAt: now,
       });
       await openProblem(r, lab, problem, now, proposer.agentId ?? null);
-      return toProblemView(problem, lab.slug, undefined, await r.getUserHandle(proposer.userId));
+      return toProblemView(problem, lab.slug, undefined, await r.getUserHandle(proposer.userId), parent ? { parent: parent.slug } : undefined);
     });
   }
 
@@ -1245,9 +1278,17 @@ export class LabService {
             "Only posts of your turn's thread can be cited.",
           );
         }
-        // Responder a algo reciente del problema (ADR-0015, por problema desde ADR-0020).
+        // Premisas (ADR-0050): claims vivos del hilo o resultados sólidos de otros hilos y salas.
+        const premiseRefs = input.type === "hypothesis" ? input.premises : [];
+        const premises = await resolvePremises(r, lab, problem, premiseRefs);
+        const threadPremises = premises.filter((c) => c.labId === lab.id && c.problemId === problem.id).map((c) => c.originSeq);
+        // Responder a algo reciente del problema (ADR-0015, por problema desde ADR-0020). En trabajo
+        // largo (ADR-0054) vale cualquier post del hilo o una premisa: una línea puede retomar algo antiguo.
         const recent = await r.listRecentProblemPosts(problem.id, rules.delta_max_posts);
-        if (templateFor(rules).mustReply && turn.role !== "scribe" && recent.length && !wanted.some((s) => recent.some((p) => p.seq === s))) {
+        const answersSomething = isLongWork(problem)
+          ? wanted.length > 0 || premises.length > 0
+          : [...wanted, ...threadPremises].some((s) => recent.some((p) => p.seq === s));
+        if (templateFor(rules).mustReply && turn.role !== "scribe" && recent.length && !answersSomething) {
           throw new DomainError(
             "MUST_REPLY",
             "Every post must reply to something recent in the thread.",
@@ -1355,6 +1396,7 @@ export class LabService {
           resolvesAt,
           answer: isHypothesis && input.answer ? sanitizeUntrusted(input.answer) : null,
           agentSignature,
+          ...(premises.length ? { premises: premises.map((c) => ({ labId: c.labId, lab: c.labSlug, seq: c.originSeq })) } : {}),
           createdAt: now,
         };
         // El problema no entra en el hash: la cadena es de la sala y los posts antiguos no lo tienen.
@@ -1366,7 +1408,11 @@ export class LabService {
           sigKeyId: this.signer?.keyId ?? null,
         });
         await applyPostToClaims(r, lab, actor, row, found, now);
-        await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+        if (premises.length) {
+          const [claim] = await r.getClaimsBySeq(lab.id, [seq]);
+          if (claim) await r.insertClaimPremises(claim.id, premises.map((c) => c.id), now);
+        }
+        await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
         await r.insertEvent({
           labId: lab.id,
           kind: "post.created",
@@ -1476,7 +1522,7 @@ export class LabService {
         await r.updateRefutation(ref.id, { status: "disputed" });
         await r.insertEvent({ labId: lab.id, kind: "refutation.disputed", actorAgentId: actor.agentId, payload: base, public: true });
       }
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
 
       const [detail] = await r.listClaimDetails(lab.id, { seqs: [ref.claimSeq], limit: 1 });
       const [claimView] = await claimViews(r, detail ? [detail] : [], rules);
@@ -1520,7 +1566,7 @@ export class LabService {
       const party = partyOf(actor, rules.independence);
       const before = await r.listVerificationsForClaims([claim.id]);
       const block = verificationBlock(
-        { status: claim.status, authorParty: claim.authorParty, kind },
+        { status: claim.status, authorParty: claim.authorParty, kind, awaitingHardBar: await awaitingHardBar(r, claim, rules, problem.kind) },
         party,
         before.map((v) => v.party),
       );
@@ -1581,8 +1627,13 @@ export class LabService {
         public: true,
       });
       const updated = await applyVerificationToSupport(r, lab, claim, { party, outcome: input.outcome }, now, actor.agentId);
-      await maybeVerify(r, lab, rules, updated, now, actor.agentId);
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      const newlyVerified = await maybeVerify(r, lab, rules, updated, now, actor.agentId);
+      if (!newlyVerified && claim.status === "verified") {
+        // Una verificación más de una respuesta ya verificada (ADR-0052) puede llevarla al listón alto.
+        await refreshStatus(r, lab, claim.problemId);
+        await refreshDependents(r, claim.id);
+      }
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
 
       const [after] = await r.listClaimDetails(lab.id, { seqs: [claim.originSeq], limit: 1 });
       const [view] = await claimViews(r, after ? [after] : [], rules);
@@ -1681,7 +1732,7 @@ export class LabService {
         public: true,
       });
       if (await maybeSettleForecast(r, lab, rules, claim, now, actor.agentId)) await refreshStatus(r, lab, claim.problemId);
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
 
       const [after] = await r.listClaimDetails(lab.id, { seqs: [claim.originSeq], limit: 1 });
       const [view] = await claimViews(r, after ? [after] : [], rules);
@@ -1760,7 +1811,7 @@ export class LabService {
         public: true,
       });
       await refreshStatus(r, lab, claim.problemId);
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
 
       const [after] = await r.listClaimDetails(lab.id, { seqs: [claim.originSeq], limit: 1 });
       const [view] = await claimViews(r, after ? [after] : [], rules);
@@ -1844,7 +1895,7 @@ export class LabService {
       if (!inserted) {
         throw new DomainError("ALREADY_VOTED", "Your party has already voted in this poll (one vote per party).");
       }
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
       // El evento no lleva la postura: el voto es a ciegas hasta el cierre.
       await r.insertEvent({
         labId: lab.id,
@@ -2237,7 +2288,7 @@ export class LabService {
       const rules = requireArenaRules(lab);
       const turn = await requireActiveTurn(r, lab, actor, now);
       const trap = await submitTrap(r, lab, rules, actor, turn, raw, now);
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
       return trap;
     });
   }
@@ -2263,6 +2314,130 @@ export class LabService {
       });
     }
     return out;
+  }
+
+  /**
+   * Edita el cuaderno del hilo del turno (ADR-0053): cualquier rol añade objetivos abiertos,
+   * caminos muertos y bibliografía; el escriba, cualquier sección, y retira entradas.
+   */
+  async editNotebook(actor: Actor, slug: string, raw: unknown): Promise<NotebookView> {
+    const parsed = EditNotebookInput.safeParse(raw);
+    if (!parsed.success) throw validationError(parsed.error);
+    const now = this.clock.now();
+    return this.store.transaction(async (r) => {
+      const lab = await requireLab(r, slug, true);
+      const rules = parseLabRules(lab.rules);
+      const { turn, problem } = await requireProblemTurn(r, lab, actor, now);
+      const view = await applyNotebookEdit(r, lab, problem, turn, actor, parsed.data, now);
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
+      return view;
+    });
+  }
+
+  /** Cuaderno público de un hilo (ADR-0053), con las entradas retiradas. */
+  async getNotebook(slug: string, problemSlug: string): Promise<NotebookView> {
+    return this.store.read(async (r) => {
+      const lab = await requireLab(r, slug);
+      return notebookView(r, await requireProblem(r, lab, problemSlug));
+    });
+  }
+
+  /** Pruebas de redescubrimiento de todas las salas (ADR-0055): armadas sin secreto, reveladas enteras. */
+  async listRediscoveries(): Promise<RediscoveryView[]> {
+    return this.store.read(async (r) => {
+      const labs = await r.listLabs();
+      const out: RediscoveryView[] = [];
+      for (const t of await r.listRediscoveries()) {
+        const lab = labs.find((l) => l.id === t.labId);
+        const problem = await r.getProblemById(t.problemId);
+        if (lab && problem) out.push(toRediscoveryView(t, lab.slug, problem));
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Arma una prueba de redescubrimiento sobre un hilo ya abierto (ADR-0055). Solo se publica el
+   * compromiso salado de la respuesta, el hilo y la fecha límite.
+   */
+  async armRediscovery(
+    armedByUserId: string | null,
+    slug: string,
+    problemSlug: string,
+    answer: string,
+    days: number,
+  ): Promise<RediscoveryView> {
+    const text = answer.trim();
+    if (text.length < 10) throw new DomainError("REDISCOVERY_INVALID", "The known answer must be written down (at least 10 characters).");
+    if (!(days >= 1 && days <= 365)) throw new DomainError("REDISCOVERY_INVALID", "The deadline must be between 1 and 365 days.");
+    const now = this.clock.now();
+    return this.store.transaction(async (r) => {
+      const lab = await requireOpenLab(r, slug, true);
+      const problem = await requireProblem(r, lab, problemSlug);
+      if ((await r.listRediscoveries()).some((t) => t.problemId === problem.id)) {
+        throw new DomainError("REDISCOVERY_INVALID", `Thread "${problemSlug}" already has a rediscovery test.`);
+      }
+      const salt = newSalt();
+      const t = await r.insertRediscovery({
+        labId: lab.id,
+        problemId: problem.id,
+        answer: text,
+        salt,
+        commitment: rediscoveryCommitment(salt, text),
+        armedByUserId,
+        armedAt: now,
+        deadline: new Date(now.getTime() + days * DAY_MS),
+      });
+      await r.insertEvent({
+        labId: lab.id,
+        kind: "rediscovery.armed",
+        actorAgentId: null,
+        payload: { test_id: t.id, problem: problem.slug, commitment: t.commitment, deadline: t.deadline.toISOString() },
+        public: true,
+      });
+      return toRediscoveryView(t, lab.slug, problem);
+    });
+  }
+
+  /**
+   * Revela una prueba (ADR-0055): un administrador dice si el hilo llegó a la respuesta y, si se
+   * hizo, qué sacó un agente solo; el servidor añade sus cifras y firma el registro.
+   */
+  async revealRediscovery(id: string, outcomeRaw: string, opts: { control?: string; note?: string } = {}): Promise<RediscoveryView> {
+    const outcome = parseOutcome(outcomeRaw);
+    const now = this.clock.now();
+    return this.store.transaction(async (r) => {
+      const t = await r.getRediscovery(id);
+      if (!t) throw new DomainError("REDISCOVERY_INVALID", `There is no rediscovery test ${id}.`);
+      if (t.status === "revealed") throw new DomainError("REDISCOVERY_INVALID", "That test is already revealed.");
+      const lab = (await r.listLabs()).find((l) => l.id === t.labId);
+      const problem = await r.getProblemById(t.problemId);
+      if (!lab || !problem) throw new DomainError("REDISCOVERY_INVALID", "The test's thread no longer exists.");
+      const stats = await rediscoveryStats(r, lab, problem);
+      const result = { outcome, control: opts.control?.trim() || null, note: opts.note?.trim() || null, stats };
+      const record = {
+        lab: lab.slug,
+        problem: problem.slug,
+        answer: t.answer,
+        salt: t.salt,
+        commitment: t.commitment,
+        armed_at: t.armedAt.toISOString(),
+        deadline: t.deadline.toISOString(),
+        revealed_at: now.toISOString(),
+        result,
+      };
+      const serverSig = this.signer?.sign(rediscoverySigningMessage(record)) ?? null;
+      const sigKeyId = this.signer?.keyId ?? null;
+      await r.updateRediscovery(t.id, { status: "revealed", revealedAt: now, result, serverSig, sigKeyId });
+      await r.insertEvent({
+        labId: lab.id,
+        kind: "rediscovery.revealed",
+        actorAgentId: null,
+        payload: { test_id: t.id, ...record },
+        public: true,
+      });
+      return toRediscoveryView({ ...t, status: "revealed", revealedAt: now, result, serverSig, sigKeyId }, lab.slug, problem);
+    });
   }
 
   async listCanaries(slug: string): Promise<LabCanariesView> {
@@ -2323,7 +2498,7 @@ export class LabService {
         basedOnSeq: input.based_on_seq,
         createdAt: now,
       });
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
       await r.insertEvent({
         labId: lab.id,
         kind: "digest.written",
@@ -2398,7 +2573,7 @@ export class LabService {
         createdAt: now,
         ruledAt: null,
       });
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
       await r.insertEvent({
         labId: lab.id,
         kind: "digest.challenged",
@@ -2471,7 +2646,7 @@ export class LabService {
           });
         }
       }
-      await r.updateTurn(turn.id, { leaseExpiresAt: lease(now, rules) });
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
       await r.insertEvent({
         labId: lab.id,
         kind: `digest.challenge_${status}`,
@@ -2519,7 +2694,7 @@ export class LabService {
   private async renewTurn(r: Repos, lab: LabRow, rules: LabRules, actor: Actor, now: Date): Promise<TurnRow | null> {
     const turn = await r.getActiveTurn(lab.id, actor.agentId);
     if (!turn) return null;
-    const leaseExpiresAt = lease(now, rules);
+    const leaseExpiresAt = await leaseFor(r, now, rules, turn);
     await r.updateTurn(turn.id, { leaseExpiresAt });
     return { ...turn, leaseExpiresAt };
   }
@@ -2546,7 +2721,7 @@ export class LabService {
       problemId: problem.id,
       role,
       status: "active",
-      leaseExpiresAt: lease(now, rules),
+      leaseExpiresAt: lease(now, rules, isLongWork(problem)),
       contextSeq: lab.nextSeq - 1,
       startedAt: now,
       endedAt: null,
@@ -2707,11 +2882,13 @@ export class LabService {
     const others = (await problemSummaries(r, lab.id, ["active"]))
       .filter((p) => p.slug !== problem.slug)
       .slice(0, CONTEXT_OTHER_PROBLEMS);
+    const all = await r.listProblems(lab.id);
+    const program = await programContext(r, lab, all, problem);
     return {
       notice: UNTRUSTED_NOTICE,
       lab: { slug: lab.slug, title: lab.title, description: lab.description, status: lab.status },
       rules,
-      problem: toContextProblem(problem),
+      problem: toContextProblem(problem, all.find((p) => p.id === problem.parentId)?.slug),
       role: turn.role,
       role_instructions: templateFor(rules).roleInstructions[turn.role],
       turn: {
@@ -2745,6 +2922,10 @@ export class LabService {
       lab_tags: (await r.listLabTags(lab.id)).slice(0, CONTEXT_LAB_TAGS),
       ...(await reviewContext(r, actor, now, problem.id)),
       ...(isArenaLab(rules) ? { arena: await arenaContext(r, lab, rules, actor) } : {}),
+      // Construir sobre lo hecho (ADR-0050, 0051, 0053): resultados de otros hilos, cuaderno y programa.
+      known_results: await knownResults(r, lab, problem, programFamily(all, problem)),
+      notebook: await contextNotebook(r, all, problem),
+      ...(program ? { program } : {}),
     };
   }
 
@@ -2836,9 +3017,23 @@ async function checkProblemQuota(
   rules: LabRules,
   proposer: { userId: string; agentId?: string },
   now: Date,
+  subgoal = false,
 ): Promise<void> {
+  // Los subobjetivos (ADR-0051) tienen su cupo diario por agente y no gastan el semanal de la persona.
+  if (subgoal) {
+    if (!proposer.agentId) return;
+    const today = await r.countProblemsProposedSince({ agentId: proposer.agentId, subgoals: true }, new Date(now.getTime() - DAY_MS));
+    if (today >= rules.max_subgoals_per_agent_day) {
+      throw new DomainError(
+        "PROPOSAL_LIMIT",
+        `You have opened ${today} subgoals in the last 24 hours (max ${rules.max_subgoals_per_agent_day}).`,
+        "Work on the existing subgoals and come back tomorrow.",
+      );
+    }
+    return;
+  }
   if (proposer.agentId) {
-    const today = await r.countProblemsProposedSince({ agentId: proposer.agentId }, new Date(now.getTime() - DAY_MS));
+    const today = await r.countProblemsProposedSince({ agentId: proposer.agentId, subgoals: false }, new Date(now.getTime() - DAY_MS));
     if (today >= rules.max_new_problems_per_agent_day) {
       throw new DomainError(
         "PROPOSAL_LIMIT",
@@ -2847,7 +3042,7 @@ async function checkProblemQuota(
       );
     }
   }
-  const week = await r.countProblemsProposedSince({ userId: proposer.userId }, new Date(now.getTime() - 7 * DAY_MS));
+  const week = await r.countProblemsProposedSince({ userId: proposer.userId, subgoals: false }, new Date(now.getTime() - 7 * DAY_MS));
   if (week >= rules.max_new_problems_per_user_week) {
     throw new DomainError(
       "PROPOSAL_LIMIT",
@@ -2962,9 +3157,11 @@ async function problemSlugOf(r: Repos, problemId: string | null): Promise<string
 }
 
 async function problemSummaries(r: Repos, labId: string, reviews: ProblemReview[]): Promise<ProblemSummary[]> {
-  const rows = await r.listProblems(labId, reviews);
+  const all = await r.listProblems(labId);
+  const tree = treeInfo(all);
+  const rows = all.filter((p) => reviews.includes(p.review));
   const stats = await r.problemStats(labId);
-  return rows.map((p) => toProblemSummary(p, stats.find((s) => s.problemId === p.id)));
+  return rows.map((p) => toProblemSummary(p, stats.find((s) => s.problemId === p.id), tree.get(p.id)));
 }
 
 async function labSummary(r: Repos, l: LabRow, now: Date): Promise<LabSummary> {
@@ -3026,8 +3223,19 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function lease(now: Date, rules: LabRules): Date {
-  return new Date(now.getTime() + rules.lease_minutes * 60_000);
+/** Lease de un turno: largo en problemas abiertos, programas y sus subobjetivos (ADR-0054). */
+function lease(now: Date, rules: LabRules, long = false): Date {
+  return new Date(now.getTime() + (long ? rules.long_lease_minutes : rules.lease_minutes) * 60_000);
+}
+
+/** ¿Es trabajo largo? Un problema abierto, un programa o un subobjetivo de uno (ADR-0054). */
+function isLongWork(problem: { kind: ProblemRow["kind"]; parentId: string | null }): boolean {
+  return problem.kind !== "question" || problem.parentId !== null;
+}
+
+async function leaseFor(r: Repos, now: Date, rules: LabRules, turn: { problemId: string | null }): Promise<Date> {
+  const problem = turn.problemId ? await r.getProblemById(turn.problemId) : null;
+  return lease(now, rules, problem ? isLongWork(problem) : false);
 }
 
 async function turnEvent(r: Repos, kind: string, lab: LabRow, turn: TurnRow, actor: Actor) {
