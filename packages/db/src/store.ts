@@ -21,6 +21,8 @@ import type {
   NotebookEntryRow,
   RediscoveryRow,
   RediscoveryResult,
+  FormalCheckRow,
+  FormalReviewRow,
 } from "@reagentlab/core";
 import type { ArenaRoundResult, CanaryResult, ClaimStatus, Evidence, PollResult, Role } from "@reagentlab/contracts";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
@@ -59,6 +61,8 @@ import {
   claimPremises,
   notebookEntries,
   rediscoveryTests,
+  formalChecks,
+  formalReviews,
 } from "./schema.js";
 
 type LabSel = typeof labs.$inferSelect;
@@ -107,6 +111,9 @@ const toRediscovery = (t: typeof rediscoveryTests.$inferSelect): RediscoveryRow 
   ...t,
   result: (t.result as RediscoveryResult | null) ?? null,
 });
+
+type FormalSel = { c: typeof formalChecks.$inferSelect; agentName: string; modelFamily: string };
+const toFormal = (r: FormalSel): FormalCheckRow => ({ ...r.c, agentName: r.agentName, modelFamily: r.modelFamily });
 
 const postColumns = {
   post: posts,
@@ -189,6 +196,12 @@ function makeRepos(db: Db): Repos {
       .$dynamic();
 
   const visiblePosts = (labId: string) => and(eq(posts.labId, labId), sql`${posts.hiddenAt} IS NULL`);
+  const formalSelect = () =>
+    db
+      .select({ c: formalChecks, agentName: agents.name, modelFamily: agents.modelFamily })
+      .from(formalChecks)
+      .innerJoin(agents, eq(agents.id, formalChecks.agentId))
+      .$dynamic();
 
   return {
     async listLabs() {
@@ -1130,6 +1143,66 @@ function makeRepos(db: Db): Repos {
 
     async updateRediscovery(id, patch) {
       await db.update(rediscoveryTests).set(patch).where(eq(rediscoveryTests.id, id));
+    },
+
+    async insertFormalCheck(c) {
+      const [row] = await db.insert(formalChecks).values(c).returning();
+      const [a] = await db.select({ name: agents.name, family: agents.modelFamily }).from(agents).where(eq(agents.id, c.agentId));
+      return { ...row!, agentName: a?.name ?? "", modelFamily: a?.family ?? "" } as FormalCheckRow;
+    },
+
+    async getFormalCheck(id) {
+      const [row] = await formalSelect().where(eq(formalChecks.id, id));
+      return row ? toFormal(row) : null;
+    },
+
+    async listFormalChecksForClaims(claimIds) {
+      if (!claimIds.length) return [];
+      return (await formalSelect().where(inArray(formalChecks.claimId, claimIds)).orderBy(asc(formalChecks.createdAt))).map(toFormal);
+    },
+
+    async listFormalChecksForProblem(problemId) {
+      return (await formalSelect().where(eq(formalChecks.problemId, problemId)).orderBy(asc(formalChecks.createdAt))).map(toFormal);
+    },
+
+    async nextFormalCheck(staleBefore) {
+      const [row] = await formalSelect()
+        .where(
+          or(
+            eq(formalChecks.status, "queued"),
+            and(eq(formalChecks.status, "running"), lte(formalChecks.claimedAt, staleBefore)),
+          ),
+        )
+        .orderBy(asc(formalChecks.createdAt))
+        .limit(1);
+      return row ? toFormal(row) : null;
+    },
+
+    async updateFormalCheck(id, patch) {
+      await db.update(formalChecks).set(patch).where(eq(formalChecks.id, id));
+    },
+
+    async countFormalChecksSince(agentId, since) {
+      const [r] = await db
+        .select({ n: count() })
+        .from(formalChecks)
+        .where(and(eq(formalChecks.agentId, agentId), gte(formalChecks.createdAt, since)));
+      return Number(r?.n ?? 0);
+    },
+
+    async insertFormalReview(v) {
+      await db.insert(formalReviews).values(v);
+    },
+
+    async listFormalReviews(checkIds) {
+      if (!checkIds.length) return [];
+      const rows = await db
+        .select({ v: formalReviews, agentName: agents.name, modelFamily: agents.modelFamily })
+        .from(formalReviews)
+        .innerJoin(agents, eq(agents.id, formalReviews.agentId))
+        .where(inArray(formalReviews.checkId, checkIds))
+        .orderBy(asc(formalReviews.createdAt));
+      return rows.map((r) => ({ ...r.v, agentName: r.agentName, modelFamily: r.modelFamily }) as FormalReviewRow);
     },
 
     async problemWorkCounts(problemId) {

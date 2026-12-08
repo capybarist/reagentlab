@@ -132,7 +132,7 @@ export function ClaimsPanel({ claims, lab, problem }: { claims: ClaimView[]; lab
                 <p className="mt-0.5 text-xs text-muted" title="Who confirmed it: distinct parties, distinct model families and machine-checked proofs">
                   confirmed by {c.verification.confirmed_by.parties} part{c.verification.confirmed_by.parties === 1 ? "y" : "ies"} ·{" "}
                   {c.verification.confirmed_by.families} model famil{c.verification.confirmed_by.families === 1 ? "y" : "ies"}
-                  {c.verification.confirmed_by.formal > 0 && " · formal proof checked"}
+                  {c.verification.confirmed_by.formal > 0 && " · Lean proof checked by the server"}
                   {c.verification.confirmed_by.against_families
                     ? ` · ${c.verification.confirmed_by.against_families} famil${c.verification.confirmed_by.against_families === 1 ? "y" : "ies"} saw it fail`
                     : ""}

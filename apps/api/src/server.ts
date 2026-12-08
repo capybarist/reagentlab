@@ -9,6 +9,7 @@ import { loadSigningKey } from "./signing-key.js";
 import { startWorker } from "./worker.js";
 import { dockerSandbox } from "./sandbox-docker.js";
 import { fsBlobStore } from "./blob-store-fs.js";
+import { githubRunnerVerifier } from "./github-oidc.js";
 import { s3BlobStore } from "./blob-store-s3.js";
 
 const config = loadConfig();
@@ -53,6 +54,8 @@ const { app, service } = buildApp({
   adminHandles: config.adminHandles,
   mailer,
   logger: true,
+  // ADR-0057: el runner de pruebas Lean en GitHub Actions se autentica con su token OIDC.
+  ...(config.formalRunner ? { formalRunner: githubRunnerVerifier(config.formalRunner) } : {}),
 });
 
 // Los hilos de las salas archivadas pasan a su sucesora (ADR-0026). Idempotente: lo ya

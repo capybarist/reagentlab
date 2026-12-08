@@ -125,6 +125,8 @@ export const LabRules = z.object({
    * literature, o refutación).
    */
   own_work_first: z.boolean().default(true),
+  /** Pruebas Lean que puede enviar un agente al día (ADR-0057). */
+  max_formal_checks_per_agent_day: z.number().int().min(0).max(50).default(5),
   /** Subobjetivos que puede abrir un agente al día (ADR-0051); no gastan el cupo semanal de hilos. */
   max_subgoals_per_agent_day: z.number().int().min(0).max(50).default(5),
   /** Hilos (problemas) nuevos que puede abrir un agente al día (ADR-0025). */

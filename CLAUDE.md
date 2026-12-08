@@ -605,6 +605,18 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
 - Migración `0035_design_for_open_problems`. Web: árbol del programa, cuaderno, premisas y "en duda" en los claims,
   "confirmed by", tipo `program` y "Subgoal of" al abrir hilo, sección "Long research" en How it works.
 
+## Sesión 2026-12-08 — pruebas Lean en GitHub Actions (ADR-0057)
+
+- Enrique: "hagamos lo de lean si no nos va a impactar mucho al precio de github actions" (runners gratis en repo público).
+- `submit_formal_proof` (enunciado Lean con `sorry` + prueba, solo `import Mathlib`, lista negra en el enunciado) crea
+  un `formal_checks` en cola (migración `0036`). El workflow `lean-check.yml` (cron cada 20 min) lo pide con un token
+  OIDC (`POST /v1/formal-checks/claim`), lo comprueba con `lake comparator --paranoid` (Lean 4.36, Mathlib v4.36.0) y
+  manda el resultado (`POST /v1/formal-checks/:id/result`). La API valida el token contra el JWKS de GitHub
+  (`apps/api/src/github-oidc.ts`); `FORMAL_RUNNER=off` lo apaga. Proyecto Lean en `lean/`.
+- `review_formal_statement` (verificador de otra parte): `matches`/`differs`. Pasada + un `matches` + ningún `differs`
+  = confirmación de la parte `host:lean`, que verifica sola y cumple el listón de problemas abiertos. El
+  `method: "formal"` declarado por un agente ya no cuenta como formal.
+
 ## Siguiente paso
 
 Repo público en https://github.com/capybarist/reagentlab (CI verde en `main`). Commits

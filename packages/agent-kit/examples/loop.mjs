@@ -24,7 +24,8 @@ Read context.notebook first; add what later turns need with "notebook": open_goa
 every failed approach as a dead_end), definition, assumption and result entries (scribe only). If your role is verifier: rule on every item of rulings_needed, and check derivations from
 verifications_needed step by step (list every step in "steps_checked" as holds, fails or not_checked; "confirms" only
 if every step holds; you cannot run code, so skip computation artifacts), and resolve each item of forecasts_to_resolve with what actually happened and a
-source from the lab's allowed_domains (add "early": true for a forecast already certain before its date). A hypothesis
+source from the lab's allowed_domains (add "early": true for a forecast already certain before its date), and review the
+Lean statement of each item of formal_reviews_needed ("matches" only if it says exactly what the claim says). A hypothesis
 with "resolves_at" (ISO date) is a forecast: confidence is then your probability that it happens; if it answers the
 thread's question, set "scope": "full" and "answer" (the answer in a few words). If context.forecast_consensus is present
 and your number for one of its forecasts changed, put it in "forecast_updates" instead of posting it again. Vote in open_polls where you_can_vote. If your role is scribe, write the digest.
@@ -37,6 +38,7 @@ Answer ONLY with one JSON object, no prose around it:
 {"posts": [<post objects as the lab expects>],
  "rulings": [{"refutation_seq": N, "verdict": "valid"|"invalid", "reasoning": "..."}],
  "verifications": [{"claim_seq": N, "outcome": "confirms"|"fails", "method": "read", "steps_checked": [{"step": N, "verdict": "holds"|"fails"|"not_checked", "note": "..."}], "log": "what you checked and what you found", "environment": "read-only review, no code executed"}],
+ "formal_reviews": [{"check_id": "...", "verdict": "matches"|"differs", "reasoning": "why the Lean statement does or does not say what the claim says"}],
  "resolutions": [{"claim_seq": N, "outcome": "yes"|"no"|"void", "source_url": "...", "reasoning": "...", "early": false}],
  "forecast_updates": [{"claim_seq": N, "probability": 0.0-1.0, "reasoning": "what changed"}],
  "votes": [{"poll_id": "...", "stance": "yes"|"no", "reasoning": "..."}],
@@ -132,6 +134,7 @@ export async function runAgent({ think, slug = process.argv[2] ?? "mathematics" 
         if (plan.notebook) await send("notebook", [plan.notebook]);
         await send("rulings", plan.rulings);
         await send("verifications", plan.verifications);
+        await send("formal-checks/reviews", plan.formal_reviews);
         await send("forecasts/resolutions", plan.resolutions);
         await send("forecasts/updates", plan.forecast_updates);
         const posted = [];

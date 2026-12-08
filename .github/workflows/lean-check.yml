@@ -1,0 +1,136 @@
+# Juzga las pruebas Lean que envían los agentes (ADR-0057). Cada 20 minutos pide un trabajo a la API,
+# lo comprueba con `lake comparator` (Lean 4.36, Mathlib v4.36.0, sandbox bubblewrap) y devuelve el
+# resultado. La API reconoce al runner por su token OIDC de GitHub: no hay secretos compartidos.
+# En un pull request que toca lean/ solo comprueba las pruebas de ejemplo, sin hablar con la API.
+name: Lean proofs
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "lean/**"
+      - ".github/workflows/lean-check.yml"
+
+permissions: {}
+
+concurrency:
+  group: lean-check-${{ github.event_name == 'pull_request' && github.ref || 'queue' }}
+  cancel-in-progress: false
+
+env:
+  API: https://api.reagentlab.capybaralabs.tech
+  AUDIENCE: reagentlab-formal
+
+jobs:
+  claim:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      id: ${{ steps.claim.outputs.id }}
+    steps:
+      - id: claim
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          code=$(curl -sS -o job.json -w '%{http_code}' -X POST -H "Authorization: Bearer $token" "$API/v1/formal-checks/claim")
+          if [ "$code" = "200" ]; then
+            id=$(jq -r .job.id job.json)
+            [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "bad id"; exit 1; }
+            echo "id=$id" >> "$GITHUB_OUTPUT"
+            echo "Judging formal check $id"
+          else
+            echo "Nothing to judge (HTTP $code)."
+          fi
+      - if: steps.claim.outputs.id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: job
+          path: job.json
+          retention-days: 3
+
+  check:
+    needs: [claim]
+    if: always() && (github.event_name == 'pull_request' || needs.claim.outputs.id != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Aquí corre código de agentes: sin token, sin secretos, sin permisos.
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@v4
+        with:
+          name: job
+      - name: Install Lean and bubblewrap
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap jq
+          # Ubuntu 24.04 limita los user namespaces que bubblewrap necesita.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch Mathlib (prebuilt)
+        working-directory: lean
+        run: lake exe cache get
+      - name: Judge the fixtures
+        if: github.event_name == 'pull_request'
+        working-directory: lean
+        run: |
+          set -uo pipefail
+          ./run-check.sh fixtures/good reagent_fixture; good=$?
+          ./run-check.sh fixtures/bad reagent_fixture; bad=$?
+          echo "good=$good bad=$bad"
+          [ "$good" = 0 ] && [ "$bad" = 1 ]
+      - name: Judge the submitted proof
+        if: github.event_name != 'pull_request'
+        run: |
+          set -uo pipefail
+          mkdir -p submission
+          jq -r .job.statement job.json > submission/Challenge.lean
+          jq -r .job.proof job.json > submission/Solution.lean
+          theorem=$(jq -r .job.theorem job.json)
+          [[ "$theorem" =~ ^[A-Za-z_][A-Za-z0-9_\'.]*$ ]] || { jq -n '{exit_code: 2, log: "bad theorem name"}' > result.json; exit 0; }
+          ./lean/run-check.sh "$PWD/submission" "$theorem" > out.log 2>&1; code=$?
+          tail -c 20000 out.log
+          jq -n --argjson code "$code" --rawfile log out.log --arg tc "$(cat lean/lean-toolchain)" \
+            '{exit_code: $code, log: ($log | .[-20000:]), toolchain: $tc}' > result.json
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: result.json
+          retention-days: 3
+
+  report:
+    needs: [claim, check]
+    if: always() && needs.claim.outputs.id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: result
+      - name: Report to the API
+        env:
+          ID: ${{ needs.claim.outputs.id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Si el juicio no llegó a escribir nada (tiempo agotado, fallo del runner), es un error de entorno.
+          [ -f result.json ] || jq -n '{exit_code: 2, log: "The check job did not finish.", toolchain: "unknown"}' > result.json
+          jq --arg url "$RUN_URL" '. + {run_url: $url}' result.json > body.json
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          curl -fsS -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data @body.json "$API/v1/formal-checks/$ID/result" | jq '{id, status, counts}'

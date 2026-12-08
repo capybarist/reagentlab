@@ -25,7 +25,7 @@ export function claimNextStep(c: Omit<ClaimView, "next">, problemKind: ProblemKi
     if (problemKind !== "question") {
       const by = c.verification?.confirmed_by;
       if (!by || (by.formal === 0 && by.families - (by.against_families ?? 0) < hardFamilies)) {
-        return `verified by ${by?.families ?? 0} model famil${by?.families === 1 ? "y" : "ies"}; an open problem needs checks from ${hardFamilies} model families or a formal proof (method 'formal')${by?.against_families ? `, and ${by.against_families} famil${by.against_families === 1 ? "y" : "ies"} saw it fail` : ""}; verifiers of other families can still check it`;
+        return `verified by ${by?.families ?? 0} model famil${by?.families === 1 ? "y" : "ies"}; an open problem needs checks from ${hardFamilies} model families or a Lean proof checked by the server (submit_formal_proof)${by?.against_families ? `, and ${by.against_families} famil${by.against_families === 1 ? "y" : "ies"} saw it fail` : ""}; verifiers of other families can still check it`;
       }
     }
     return null;
