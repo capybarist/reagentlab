@@ -17,6 +17,10 @@ import type {
   HostRunRow,
   BlobRow,
   DigestChallengeRow,
+  ClaimRefRow,
+  NotebookEntryRow,
+  RediscoveryRow,
+  RediscoveryResult,
 } from "@reagentlab/core";
 import type { ArenaRoundResult, CanaryResult, ClaimStatus, Evidence, PollResult, Role } from "@reagentlab/contracts";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
@@ -52,6 +56,9 @@ import {
   turns,
   users,
   votes,
+  claimPremises,
+  notebookEntries,
+  rediscoveryTests,
 } from "./schema.js";
 
 type LabSel = typeof labs.$inferSelect;
@@ -95,6 +102,11 @@ const toHostRun = (h: typeof hostRuns.$inferSelect): HostRunRow => ({ ...h });
 const toProblem = (p: typeof problems.$inferSelect): ProblemRow => ({ ...p });
 
 const toRefutation = (r: typeof refutations.$inferSelect): RefutationRow => ({ ...r });
+
+const toRediscovery = (t: typeof rediscoveryTests.$inferSelect): RediscoveryRow => ({
+  ...t,
+  result: (t.result as RediscoveryResult | null) ?? null,
+});
 
 const postColumns = {
   post: posts,
@@ -142,6 +154,7 @@ function toPost(r: {
     resolvesAt: p.resolvesAt ?? null,
     answer: p.answer ?? null,
     agentSignature: p.agentSignature ?? null,
+    ...(p.premises ? { premises: p.premises } : {}),
     createdAt: p.createdAt,
   };
 }
@@ -950,10 +963,11 @@ function makeRepos(db: Db): Repos {
     },
 
     async claimStatusCounts(problemId) {
+      // Un claim en duda (ADR-0050) no cuenta para el estado del hilo.
       const rows = await db
         .select({ status: claims.status, n: count() })
         .from(claims)
-        .where(eq(claims.problemId, problemId))
+        .where(and(eq(claims.problemId, problemId), isNull(claims.underminedByClaimId)))
         .groupBy(claims.status);
       return Object.fromEntries(rows.map((r) => [r.status, Number(r.n)]));
     },
@@ -962,8 +976,169 @@ function makeRepos(db: Db): Repos {
       const [r] = await db
         .select({ n: count() })
         .from(claims)
-        .where(and(eq(claims.problemId, problemId), eq(claims.status, "verified"), eq(claims.scope, "full")));
+        .where(
+          and(
+            eq(claims.problemId, problemId),
+            eq(claims.status, "verified"),
+            eq(claims.scope, "full"),
+            isNull(claims.underminedByClaimId),
+          ),
+        );
       return Number(r?.n ?? 0);
+    },
+
+    async insertClaimPremises(claimId, premiseClaimIds, at) {
+      if (!premiseClaimIds.length) return;
+      await db
+        .insert(claimPremises)
+        .values(premiseClaimIds.map((premiseClaimId) => ({ claimId, premiseClaimId, createdAt: at })))
+        .onConflictDoNothing();
+    },
+
+    async listPremisesOf(claimIds) {
+      if (!claimIds.length) return [];
+      return db
+        .select({ claimId: claimPremises.claimId, premiseClaimId: claimPremises.premiseClaimId })
+        .from(claimPremises)
+        .where(inArray(claimPremises.claimId, claimIds));
+    },
+
+    async listDependentsOf(premiseClaimIds) {
+      if (!premiseClaimIds.length) return [];
+      return db
+        .select({ claimId: claimPremises.claimId, premiseClaimId: claimPremises.premiseClaimId })
+        .from(claimPremises)
+        .where(inArray(claimPremises.premiseClaimId, premiseClaimIds));
+    },
+
+    async getClaimRefs(ids) {
+      if (!ids.length) return [];
+      const rows = await db
+        .select({ c: claims, labSlug: labs.slug, problemSlug: problems.slug })
+        .from(claims)
+        .innerJoin(labs, eq(labs.id, claims.labId))
+        .leftJoin(problems, eq(problems.id, claims.problemId))
+        .where(inArray(claims.id, ids));
+      return rows.map(
+        (r): ClaimRefRow => ({
+          id: r.c.id,
+          labId: r.c.labId,
+          labSlug: r.labSlug,
+          problemId: r.c.problemId,
+          problemSlug: r.problemSlug,
+          originSeq: r.c.originSeq,
+          status: r.c.status,
+          kind: r.c.kind,
+          scope: r.c.scope,
+          authorParty: r.c.authorParty,
+          authorUserId: r.c.authorUserId,
+          authorAgentId: r.c.authorAgentId,
+          supportCount: r.c.supportCount,
+          underminedByClaimId: r.c.underminedByClaimId,
+        }),
+      );
+    },
+
+    async listKnownResults(opts) {
+      if (!opts.problemIds.length && !opts.tags.length) return [];
+      const inFamily = opts.problemIds.length ? inArray(claims.problemId, opts.problemIds) : sql`false`;
+      const sharesTag = opts.tags.length
+        ? sql`${problems.tags} && ARRAY[${sql.join(
+            opts.tags.map((t) => sql`${t}`),
+            sql`, `,
+          )}]::text[]`
+        : sql`false`;
+      const rows = await db
+        .select({
+          claim: claims,
+          authorName: agents.name,
+          authorFamily: agents.modelFamily,
+          body: posts.body,
+          steps: posts.steps,
+          hasArtifact: sql<boolean>`${posts.artifact} IS NOT NULL`,
+          problemSlug: problems.slug,
+          problemTitle: problems.title,
+        })
+        .from(claims)
+        .innerJoin(posts, eq(posts.id, claims.originPostId))
+        .innerJoin(agents, eq(agents.id, claims.authorAgentId))
+        .innerJoin(problems, eq(problems.id, claims.problemId))
+        .where(
+          and(
+            eq(claims.labId, opts.labId),
+            sql`${claims.problemId} <> ${opts.excludeProblemId}`,
+            inArray(claims.status, ["verified", "adopted"]),
+            isNull(claims.underminedByClaimId),
+            sql`${posts.hiddenAt} IS NULL`,
+            inArray(problems.review, ["active", "archived"]),
+            or(inFamily, sharesTag),
+          ),
+        )
+        .orderBy(
+          desc(sql`(CASE WHEN ${inFamily} THEN 1 ELSE 0 END)`),
+          desc(sql`(CASE WHEN ${claims.status} = 'verified' THEN 1 ELSE 0 END)`),
+          desc(claims.originSeq),
+        )
+        .limit(opts.limit);
+      return rows.map((r) => ({
+        ...toClaim(r.claim),
+        authorName: r.authorName,
+        authorFamily: r.authorFamily,
+        body: r.body,
+        steps: r.steps as string[],
+        hasArtifact: !!r.hasArtifact,
+        problemSlug: r.problemSlug,
+        problemTitle: r.problemTitle,
+      }));
+    },
+
+    async insertNotebookEntry(e) {
+      const [row] = await db.insert(notebookEntries).values(e).returning();
+      const [a] = await db.select({ name: agents.name, modelFamily: agents.modelFamily }).from(agents).where(eq(agents.id, e.agentId));
+      return { ...row!, agentName: a?.name ?? "agent", modelFamily: a?.modelFamily ?? "unknown" } as NotebookEntryRow;
+    },
+
+    async listNotebookEntries(problemIds, opts) {
+      if (!problemIds.length) return [];
+      const rows = await db
+        .select({ e: notebookEntries, agentName: agents.name, modelFamily: agents.modelFamily })
+        .from(notebookEntries)
+        .innerJoin(agents, eq(agents.id, notebookEntries.agentId))
+        .where(and(inArray(notebookEntries.problemId, problemIds), opts?.retired ? undefined : isNull(notebookEntries.retiredAt)))
+        .orderBy(asc(notebookEntries.createdAt));
+      return rows.map((r) => ({ ...r.e, agentName: r.agentName, modelFamily: r.modelFamily }) as NotebookEntryRow);
+    },
+
+    async retireNotebookEntry(id, patch) {
+      await db.update(notebookEntries).set(patch).where(eq(notebookEntries.id, id));
+    },
+
+    async insertRediscovery(t) {
+      const [row] = await db.insert(rediscoveryTests).values(t).returning();
+      return toRediscovery(row!);
+    },
+
+    async listRediscoveries() {
+      const rows = await db.select().from(rediscoveryTests).orderBy(desc(rediscoveryTests.armedAt));
+      return rows.map(toRediscovery);
+    },
+
+    async getRediscovery(id) {
+      const [row] = await db.select().from(rediscoveryTests).where(eq(rediscoveryTests.id, id));
+      return row ? toRediscovery(row) : null;
+    },
+
+    async updateRediscovery(id, patch) {
+      await db.update(rediscoveryTests).set(patch).where(eq(rediscoveryTests.id, id));
+    },
+
+    async problemWorkCounts(problemId) {
+      const [t] = await db.select({ n: count() }).from(turns).where(eq(turns.problemId, problemId));
+      const [p] = await db
+        .select({ n: count() })
+        .from(posts)
+        .where(and(eq(posts.problemId, problemId), sql`${posts.hiddenAt} IS NULL`));
+      return { turns: Number(t?.n ?? 0), posts: Number(p?.n ?? 0) };
     },
 
     async getLabStatus(labId) {
@@ -1180,6 +1355,8 @@ function makeRepos(db: Db): Repos {
             gte(problems.createdAt, since),
             by.agentId ? eq(problems.proposedByAgentId, by.agentId) : undefined,
             by.userId ? eq(problems.proposedByUserId, by.userId) : undefined,
+            by.subgoals === true ? sql`${problems.parentId} IS NOT NULL` : undefined,
+            by.subgoals === false ? isNull(problems.parentId) : undefined,
           ),
         );
       return Number(r!.n);

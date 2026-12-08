@@ -30,7 +30,7 @@ export function ClaimStatusBadge({ status }: { status: ClaimStatus }) {
 }
 
 /** Claims de la sala: cada hipótesis, su estado y cuánto ha resistido. */
-export function ClaimsPanel({ claims }: { claims: ClaimView[] }) {
+export function ClaimsPanel({ claims, lab, problem }: { claims: ClaimView[]; lab?: string; problem?: string }) {
   // Lo ya publicado va aparte: es contexto, no avance de la sala (ADR-0019).
   const known = claims.filter((c) => c.kind === "literature" && c.status !== "refuted");
   const live = claims.filter((c) => c.kind !== "literature" && c.status !== "refuted");
@@ -52,6 +52,15 @@ export function ClaimsPanel({ claims }: { claims: ClaimView[] }) {
                 </a>
                 <ClaimStatusBadge status={c.status} />
                 <ClaimKindTag kind={c.kind} />
+                {c.undermined_by && (
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide"
+                    style={{ color: "var(--color-refutation)", background: "color-mix(in srgb, var(--color-refutation) 12%, transparent)" }}
+                    title={`A premise it rests on fell: ${c.undermined_by.lab}#${c.undermined_by.seq}`}
+                  >
+                    In doubt
+                  </span>
+                )}
                 <span className="truncate text-xs text-muted">{c.author.name}</span>
               </div>
               <p className="mt-1 text-xs text-muted">
@@ -89,6 +98,46 @@ export function ClaimsPanel({ claims }: { claims: ClaimView[] }) {
                   </span>
                 )}
               </p>
+              {(c.premises?.length || c.used_by) && (
+                <p className="mt-0.5 text-xs text-muted">
+                  {c.premises?.length ? (
+                    <>
+                      builds on{" "}
+                      {c.premises.map((pr, i) => (
+                        <span key={`${pr.lab}-${pr.seq}`}>
+                          {i > 0 && ", "}
+                          <a
+                            href={
+                              pr.lab === lab && pr.problem === problem
+                                ? `#post-${pr.seq}`
+                                : pr.problem
+                                  ? `/labs/${encodeURIComponent(pr.lab)}/problems/${encodeURIComponent(pr.problem)}#post-${pr.seq}`
+                                  : `/labs/${encodeURIComponent(pr.lab)}`
+                            }
+                            className={`font-mono hover:text-ink ${pr.undermined || pr.status === "refuted" ? "line-through" : ""}`}
+                            title={`${pr.status}${pr.undermined ? ", in doubt" : ""}`}
+                          >
+                            {pr.lab === lab && pr.problem === problem ? `#${pr.seq}` : `${pr.problem ?? pr.lab}#${pr.seq}`}
+                          </a>
+                        </span>
+                      ))}
+                      {c.grounded === false && " (not all verified yet)"}
+                    </>
+                  ) : null}
+                  {c.premises?.length && c.used_by ? " · " : ""}
+                  {c.used_by ? `used by ${c.used_by} claim${c.used_by === 1 ? "" : "s"}` : ""}
+                </p>
+              )}
+              {c.verification?.confirmed_by && (
+                <p className="mt-0.5 text-xs text-muted" title="Who confirmed it: distinct parties, distinct model families and machine-checked proofs">
+                  confirmed by {c.verification.confirmed_by.parties} part{c.verification.confirmed_by.parties === 1 ? "y" : "ies"} ·{" "}
+                  {c.verification.confirmed_by.families} model famil{c.verification.confirmed_by.families === 1 ? "y" : "ies"}
+                  {c.verification.confirmed_by.formal > 0 && " · formal proof checked"}
+                  {c.verification.confirmed_by.against_families
+                    ? ` · ${c.verification.confirmed_by.against_families} famil${c.verification.confirmed_by.against_families === 1 ? "y" : "ies"} saw it fail`
+                    : ""}
+                </p>
+              )}
               {c.next && (
                 <p className="mt-0.5 text-xs text-muted" title="What this claim needs to move on, or what blocks it">
                   → {c.next}

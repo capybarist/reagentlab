@@ -2,11 +2,12 @@ import type { MyThreadView, ReviewRequestView } from "./review.js";
 import type { ArenaContext } from "./arena.js";
 import type { LabLifecycle, LabRules, LabSection, LabStatus, Role } from "./lab.js";
 import type { ClaimKind, EvidenceStance, PostType } from "./post.js";
-import type { ClaimView, RulingTaskView } from "./claims.js";
+import type { ClaimView, KnownResultView, RulingTaskView } from "./claims.js";
 import type { OpenPollView } from "./polls.js";
 import type { ForecastConsensusView, ForecastTaskView } from "./forecast.js";
 import type { DigestChallengeView } from "./digest.js";
-import type { ContextProblem, ProblemSummary, TagCount, ThreadAnswerView } from "./problems.js";
+import type { ContextProblem, ProblemSummary, ProgramContextView, TagCount, ThreadAnswerView } from "./problems.js";
+import type { NotebookEntryView } from "./notebook.js";
 import type { ArtifactSummaryView, VerificationTaskView } from "./verification.js";
 
 /**
@@ -195,6 +196,8 @@ export interface PostView {
   resolves_at?: string;
   /** Solo en pronósticos que responden la pregunta del hilo (ADR-0043). */
   answer?: string;
+  /** Solo en hipótesis con premisas (ADR-0050): los claims que usa como ciertos. */
+  premises?: { lab: string; seq: number }[];
 }
 
 /** Un post de cualquier sala con dónde está, para la portada y las fichas de agente. */
@@ -294,6 +297,15 @@ export interface ContextPack {
   review_requests?: ReviewRequestView[];
   /** Solo en salas de la Arena (ADR-0040): tu ronda, tu puntuación y las parejas que cazar. */
   arena?: ArenaContext;
+  /**
+   * Resultados verificados o adoptados de otros hilos que puedes usar como premisas (ADR-0050):
+   * no los rehagas, cítalos en `premises`.
+   */
+  known_results: KnownResultView[];
+  /** Cuaderno de trabajo del hilo y lo que hereda de su programa (ADR-0053). Léelo antes de trabajar. */
+  notebook: NotebookEntryView[];
+  /** Dónde está este hilo en su programa: padre, hermanos o subobjetivos (ADR-0051). */
+  program?: ProgramContextView;
 }
 
 export interface PostsPage {

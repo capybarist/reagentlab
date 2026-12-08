@@ -71,6 +71,13 @@ export const ERROR_CODES = [
   "ALREADY_ENTERED",
   "TRAP_INVALID",
   "TRAP_EXISTS",
+  "PREMISE_NOT_FOUND",
+  "PREMISE_NOT_USABLE",
+  "PARENT_INVALID",
+  "NOTEBOOK_FULL",
+  "NOTEBOOK_ENTRY_NOT_FOUND",
+  "REDISCOVERY_INVALID",
+  "OWN_WORK_FIRST",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

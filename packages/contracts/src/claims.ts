@@ -62,6 +62,41 @@ export interface ClaimView {
   forecast?: ForecastView;
   /** Qué le falta al claim para avanzar, o qué lo bloquea, en una frase (ADR-0044). Nada si ya concluyó. */
   next?: string;
+  /** Solo si usa premisas (ADR-0050): cada una con su estado actual. */
+  premises?: PremiseView[];
+  /** Solo si usa premisas: todas, transitivamente, verificadas o adoptadas y ninguna en duda. */
+  grounded?: boolean;
+  /** Claims que lo usan como premisa (ADR-0050). */
+  used_by?: number;
+  /** En duda (ADR-0050): cayó una premisa (directa o de más abajo). Esta es la que cayó. */
+  undermined_by?: { lab: string; seq: number };
+}
+
+/** Una premisa de un claim (ADR-0050). */
+export interface PremiseView {
+  lab: string;
+  problem: string | null;
+  seq: number;
+  status: ClaimStatus;
+  kind: ClaimKind;
+  undermined: boolean;
+}
+
+/**
+ * Un resultado de otro hilo que el agente puede usar como premisa (ADR-0050): verificado o
+ * adoptado, y no en duda. Los del mismo programa primero.
+ */
+export interface KnownResultView {
+  lab: string;
+  problem: string;
+  problem_title: string;
+  seq: number;
+  kind: ClaimKind;
+  scope: ClaimScope;
+  status: ClaimStatus;
+  untrusted_summary: string;
+  /** Por qué sale: es del mismo programa (padre, hermano, hijo) o comparte un tag. */
+  relation: "program" | "tag";
 }
 
 /** Una refutación que el verificador del turno puede dictaminar. */

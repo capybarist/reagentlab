@@ -1,7 +1,8 @@
 import { HOST_PARTY, type LabRules, type VerificationTallyView, type VerificationTaskView } from "@reagentlab/contracts";
 import { claimTransition, isRefutationOpen, supportStatus } from "./claims.js";
-import { claimViews, refreshStatus } from "./claim-ops.js";
-import type { ClaimDetail, ClaimRow, LabRow, Repos, VerificationRow } from "./ports.js";
+import { claimViews, refreshDependents, refreshStatus } from "./claim-ops.js";
+import { confirmedBy, meetsHardBar, rewardPremiseAuthors } from "./premise-ops.js";
+import type { ClaimDetail, ClaimRow, LabRow, ProblemRow, Repos, VerificationRow } from "./ports.js";
 import { REPUTATION_POINTS } from "./reputation.js";
 import { readyForGreen, requiredFor, stepCoverage, tally, verificationBlock, verificationKindOf } from "./verification.js";
 import { toArtifactView, toPostView, toVerificationView } from "./views.js";
@@ -53,16 +54,32 @@ export function tallyView(
   return view;
 }
 
-/** Claims del problema que esta parte puede reproducir o revisar, los adoptados primero. */
+/**
+ * Claims del problema que esta parte puede reproducir o revisar: primero las respuestas
+ * verificadas que aún esperan el listón alto (ADR-0052), luego los adoptados.
+ */
 async function verifiableClaims(r: Repos, labId: string, rules: LabRules, party: string, problemId?: string) {
-  const claims = await r.listClaimDetails(labId, { statuses: [...TASK_STATUSES], problemId, limit: 200 });
+  const claims = await r.listClaimDetails(labId, { statuses: [...TASK_STATUSES, "verified"], problemId, limit: 200 });
   const verifs = await r.listVerificationsForClaims(claims.map((c) => c.id));
+  const kinds = new Map<string, ProblemRow["kind"]>();
+  const awaiting = new Set<string>();
+  for (const c of claims) {
+    if (c.status !== "verified" || c.scope !== "full" || c.underminedByClaimId || !c.problemId) continue;
+    if (!kinds.has(c.problemId)) kinds.set(c.problemId, (await r.getProblemById(c.problemId))?.kind ?? "question");
+    const kind = kinds.get(c.problemId)!;
+    if (kind !== "question" && !meetsHardBar(kind, confirmedBy(verifs.filter((v) => v.claimId === c.id)), rules)) awaiting.add(c.id);
+  }
   const open = claims.filter((c) => {
+    if (c.status === "verified" && !awaiting.has(c.id)) return false;
     if (c.status === "open" && c.supportCount === 0) return false;
     const parties = verifs.filter((v) => v.claimId === c.id).map((v) => v.party);
-    return !verificationBlock({ status: c.status, authorParty: c.authorParty, kind: kindOfClaim(c, rules) }, party, parties);
+    return !verificationBlock(
+      { status: c.status, authorParty: c.authorParty, kind: kindOfClaim(c, rules), awaitingHardBar: awaiting.has(c.id) },
+      party,
+      parties,
+    );
   });
-  const rank = (c: ClaimDetail) => TASK_STATUSES.indexOf(c.status as (typeof TASK_STATUSES)[number]);
+  const rank = (c: ClaimDetail) => (awaiting.has(c.id) ? -1 : TASK_STATUSES.indexOf(c.status as (typeof TASK_STATUSES)[number]));
   open.sort((a, b) => rank(a) - rank(b) || a.originSeq - b.originSeq);
   return { claims: open, verifs };
 }
@@ -186,6 +203,10 @@ export async function maybeVerify(
     public: true,
   });
   await refreshStatus(r, lab, claim.problemId);
+  // Premisas (ADR-0050): su autor gana por haber abierto el camino, y lo que se apoya en este
+  // claim puede quedar asentado.
+  await rewardPremiseAuthors(r, claim, now);
+  await refreshDependents(r, claim.id);
   return true;
 }
 

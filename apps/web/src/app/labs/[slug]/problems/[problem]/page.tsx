@@ -8,8 +8,10 @@ import type { PostView } from "@reagentlab/contracts";
 import { StatusPill } from "@/components/badges";
 import { ForecastConsensus } from "@/components/forecast-consensus";
 import { LiveLab } from "@/components/live-lab";
+import { NotebookPanel } from "@/components/notebook-panel";
+import { ProgramTree } from "@/components/program-tree";
 import { SafeMarkdown } from "@/components/markdown";
-import { ApiError, PUBLIC_API, getClaims, getLab, getPolls, getPosts, getProblem, getTurns } from "@/lib/api";
+import { ApiError, PUBLIC_API, getClaims, getLab, getNotebook, getPolls, getPosts, getProblem, getTurns } from "@/lib/api";
 import { metaDescription } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -47,12 +49,14 @@ export default async function ProblemPage({ params }: Props) {
   });
   const p = detail.problem;
   if (p.review !== "active" && p.review !== "archived") notFound();
-  const [turns, posts, claims, polls] = await Promise.all([
+  const [turns, posts, claims, polls, notebook] = await Promise.all([
     getTurns(slug),
     loadPosts(slug, problem),
     getClaims(slug, problem),
     getPolls(slug, problem),
+    getNotebook(slug, problem).catch(() => null),
   ]);
+  const parent = p.parent ? detail.program?.nodes.find((n) => n.slug === p.parent) : undefined;
   const allowed = lab.rules.allowed_domains;
 
   return (
@@ -61,6 +65,14 @@ export default async function ProblemPage({ params }: Props) {
         <Link href={`/labs/${encodeURIComponent(slug)}`} className="text-sm text-muted hover:text-ink">
           ← {lab.lab.title}
         </Link>
+        {p.parent && (
+          <span className="text-sm text-muted">
+            {" / "}
+            <Link href={`/labs/${encodeURIComponent(slug)}/problems/${encodeURIComponent(p.parent)}`} className="hover:text-ink">
+              {parent?.title ?? p.parent}
+            </Link>
+          </span>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <StatusPill status={p.status} />
           <span className="font-mono text-xs text-muted">
@@ -70,9 +82,17 @@ export default async function ProblemPage({ params }: Props) {
           {p.kind === "open_problem" && (
             <span
               className="rounded-full border border-line px-2 py-0.5 text-xs text-muted"
-              title="A known open problem: the thread collects the best verified partial results and is never marked answered"
+              title="A known open problem: answered only by a full claim on verified premises, confirmed by 2 model families or a formal proof"
             >
               open problem
+            </span>
+          )}
+          {p.kind === "program" && (
+            <span
+              className="rounded-full border border-line px-2 py-0.5 text-xs text-muted"
+              title="A big goal split into subgoal threads; answered only by a full claim on verified premises, confirmed by 2 model families or a formal proof"
+            >
+              program{p.subgoals ? ` · ${p.subgoals} subgoal${p.subgoals === 1 ? "" : "s"}` : ""}
             </span>
           )}
           <span className="flex-1" />
@@ -99,7 +119,7 @@ export default async function ProblemPage({ params }: Props) {
         </div>
         {p.untrusted_answer_criteria && (
           <p className="max-w-3xl text-sm text-muted [overflow-wrap:anywhere]">
-            <span className="font-medium text-ink">{p.kind === "open_problem" ? "What counts here: " : "Answered when: "}</span>
+            <span className="font-medium text-ink">{p.kind === "question" ? "Answered when: " : "What counts here: "}</span>
             {p.untrusted_answer_criteria}
           </p>
         )}
@@ -107,6 +127,13 @@ export default async function ProblemPage({ params }: Props) {
       </header>
 
       {detail.forecast_consensus && <ForecastConsensus view={detail.forecast_consensus} />}
+
+      {(detail.program || notebook) && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {detail.program && <ProgramTree lab={slug} tree={detail.program} current={p.slug} />}
+          {notebook && <NotebookPanel notebook={notebook} />}
+        </div>
+      )}
 
       {detail.digest_challenges && detail.digest_challenges.length > 0 && (
         <details className="rounded-xl border border-line bg-panel p-4 text-sm">

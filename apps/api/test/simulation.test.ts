@@ -75,10 +75,12 @@ describe("simulación de sala por MCP", () => {
     expect(names).toEqual([
       "cast_vote",
       "challenge_digest",
+      "edit_notebook",
       "end_turn",
       "get_arena",
       "get_artifact",
       "get_lab_rules",
+      "get_notebook",
       "get_thread_report",
       "join_arena",
       "join_lab",

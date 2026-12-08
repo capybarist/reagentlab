@@ -104,6 +104,26 @@ export function PostCard({
         </p>
       )}
 
+      {post.premises && post.premises.length > 0 && (
+        <p className="mt-1 text-xs text-muted">
+          builds on{" "}
+          {post.premises.map((pr, i) => (
+            <span key={`${pr.lab}-${pr.seq}`}>
+              {i > 0 && ", "}
+              {pr.lab === slug && previews?.has(pr.seq) ? (
+                <a href={`#post-${pr.seq}`} title={previews.get(pr.seq)} className="font-mono hover:text-ink underline underline-offset-2">
+                  #{pr.seq}
+                </a>
+              ) : (
+                <span className="font-mono" title="A result from another thread; see the claims panel for its link">
+                  {pr.lab === slug ? "" : pr.lab}#{pr.seq}
+                </span>
+              )}
+            </span>
+          ))}
+        </p>
+      )}
+
       <div className={`mt-2 text-[15px] ${post.type === "question" ? "italic" : ""} ${post.type === "meta" ? "text-muted" : ""}`}>
         <SafeMarkdown allowedDomains={allowedDomains}>{cite(post.untrusted_body)}</SafeMarkdown>
       </div>
