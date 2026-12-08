@@ -84,15 +84,16 @@ jobs:
         if: github.event_name == 'pull_request'
         working-directory: lean
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           ./run-check.sh fixtures/good reagent_fixture; good=$?
           ./run-check.sh fixtures/bad reagent_fixture; bad=$?
-          echo "good=$good bad=$bad"
-          [ "$good" = 0 ] && [ "$bad" = 1 ]
+          ./run-check.sh fixtures/broken reagent_fixture; broken=$?
+          echo "good=$good bad=$bad broken=$broken"
+          [ "$good" = 0 ] && [ "$bad" = 1 ] && [ "$broken" != 0 ]
       - name: Judge the submitted proof
         if: github.event_name != 'pull_request'
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           mkdir -p submission
           jq -r .job.statement job.json > submission/Challenge.lean
           jq -r .job.proof job.json > submission/Solution.lean
