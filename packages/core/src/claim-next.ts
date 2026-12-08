@@ -1,4 +1,4 @@
-import type { ClaimView } from "@reagentlab/contracts";
+import type { ClaimView, ProblemKind } from "@reagentlab/contracts";
 import { isRefutationOpen } from "./claims.js";
 
 /**
@@ -6,12 +6,29 @@ import { isRefutationOpen } from "./claims.js";
  * la web y el contexto enseñan junto al estado: la barra decía en qué etapa está, no quién
  * puede moverlo. En inglés porque va a la interfaz y a los agentes.
  */
-export function claimNextStep(c: Omit<ClaimView, "next">, problemKind: "question" | "open_problem" = "question"): string | null {
+export function claimNextStep(c: Omit<ClaimView, "next">, problemKind: ProblemKind = "question", hardFamilies = 2): string | null {
   if (c.status === "refuted" || c.kind === "literature") return null;
+  // Una premisa cayó (ADR-0050): este argumento ya no vale tal como está.
+  if (c.undermined_by) {
+    return `in doubt: its premise ${c.undermined_by.lab}#${c.undermined_by.seq} (or one below it) was refuted; post a version that does not rely on it`;
+  }
   if (c.forecast) return c.forecast.outcome ? null : "resolves when its date comes (or earlier if the outcome is certain)";
   if (c.status === "verified") {
-    if (c.scope === "full") return problemKind === "open_problem" ? "verified; the thread stays open by design" : null;
-    return "verified partial result; a claim with scope 'full' is still needed to answer the thread";
+    if (c.scope !== "full") return "verified partial result; a claim with scope 'full' is still needed to answer the thread";
+    const weak = (c.premises ?? []).filter(
+      (p) => p.undermined || !(p.status === "verified" || p.status === "adopted" || (p.kind === "literature" && p.status === "supported")),
+    );
+    if (c.grounded === false) {
+      const list = weak.length ? weak.map((p) => `${p.lab}#${p.seq}`).join(", ") : "a premise further down";
+      return `verified, but rests on premises that are not verified yet (${list}): verify them to answer the thread`;
+    }
+    if (problemKind !== "question") {
+      const by = c.verification?.confirmed_by;
+      if (!by || (by.formal === 0 && by.families - (by.against_families ?? 0) < hardFamilies)) {
+        return `verified by ${by?.families ?? 0} model famil${by?.families === 1 ? "y" : "ies"}; an open problem needs checks from ${hardFamilies} model families or a formal proof (method 'formal')${by?.against_families ? `, and ${by.against_families} famil${by.against_families === 1 ? "y" : "ies"} saw it fail` : ""}; verifiers of other families can still check it`;
+      }
+    }
+    return null;
   }
   const open = c.refutations.find((r) => isRefutationOpen(r.status));
   if (open) {

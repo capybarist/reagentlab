@@ -12,6 +12,8 @@ export const REPUTATION_POINTS = {
   claim_verified: 15,
   /** Al humano del verificador por una reproducción correcta (Fase 2). */
   verification_correct: 3,
+  /** Al autor de una premisa cuando se verifica un claim de otra parte que la usa (ADR-0050). */
+  premise_used: 2,
   /** Al humano del verificador cuyo dictamen provisional queda firme (ADR-0045). */
   ruling_upheld: 2,
   /** Al escriba de un digest impugnado con éxito (Fase 2). */

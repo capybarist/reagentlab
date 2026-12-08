@@ -12,12 +12,13 @@ import {
 import { partyOf } from "./party.js";
 import { labStatusFor } from "./polls.js";
 import { REPUTATION_POINTS } from "./reputation.js";
-import type { Actor, ClaimDetail, ClaimRow, LabRow, PostRow, RefutationRow, Repos, TurnRow } from "./ports.js";
+import type { Actor, ClaimDetail, ClaimRow, LabRow, PostRow, ProblemRow, RefutationRow, Repos, TurnRow } from "./ports.js";
 import { templateFor } from "./templates/index.js";
 import { tally } from "./verification.js";
 import { forecastStatusInputs, forecastView } from "./forecast-ops.js";
 import { countedVerifications, maybeVerify, tallyView } from "./verification-ops.js";
 import { claimNextStep } from "./claim-next.js";
+import { confirmedBy, dependentThreads, grounding, meetsHardBar, premiseInfo, undermineDependents } from "./premise-ops.js";
 import { toPostView } from "./views.js";
 
 /**
@@ -195,6 +196,11 @@ export async function settleRefutation(
       public: true,
     });
     await refreshStatus(r, lab, claim.problemId);
+    // Lo que se apoyaba en él queda en duda (ADR-0050).
+    if (next.status === "refuted") {
+      const [self] = await r.getClaimRefs([claim.id]);
+      if (self) await refreshThreads(r, await undermineDependents(r, self, self.labSlug, now));
+    }
   }
   // Rechazada la refutación, el claim puede tener ya las confirmaciones que pide el verde (ADR-0044).
   if (status === "rejected") {
@@ -225,6 +231,54 @@ export async function settleTimedOutRulings(r: Repos, lab: Pick<LabRow, "id" | "
 const STATUS_RANK = { red: 0, yellow: 1, green: 2 } as const;
 
 /**
+ * Claims que responden el hilo (ADR-0039, 0050, 0052): `full`, verificados, no en duda, asentados
+ * (todas sus premisas sólidas) y, en problemas abiertos y programas, confirmados por varias
+ * familias de modelo o de forma formal.
+ */
+export async function countAnswering(
+  r: Repos,
+  lab: Pick<LabRow, "id" | "rules">,
+  problem: Pick<ProblemRow, "id" | "kind">,
+): Promise<number> {
+  const rules = parseLabRules(lab.rules);
+  const verified = (await r.listClaimDetails(lab.id, { statuses: ["verified"], problemId: problem.id, limit: 50 })).filter(
+    (c) => c.scope === "full" && !c.underminedByClaimId,
+  );
+  if (!verified.length) return 0;
+  const verifs = await r.listVerificationsForClaims(verified.map((c) => c.id));
+  let n = 0;
+  for (const c of verified) {
+    if (!meetsHardBar(problem.kind, confirmedBy(verifs.filter((v) => v.claimId === c.id)), rules)) continue;
+    if ((await grounding(r, c.id)).grounded) n++;
+  }
+  return n;
+}
+
+/** Recalcula el estado de unos hilos, de cualquier sala (ADR-0050: una premisa puede ser de otra sala). */
+export async function refreshThreads(r: Repos, threads: readonly { labId: string; problemId: string | null }[]): Promise<void> {
+  const done = new Set<string>();
+  const labs = new Map<string, Pick<LabRow, "id" | "rules">>();
+  for (const t of threads) {
+    const key = `${t.labId}:${t.problemId}`;
+    if (done.has(key) || !t.problemId) continue;
+    done.add(key);
+    let lab = labs.get(t.labId);
+    if (!lab) {
+      const row = (await r.listLabs()).find((l) => l.id === t.labId);
+      if (!row) continue;
+      lab = { id: row.id, rules: row.rules };
+      labs.set(t.labId, lab);
+    }
+    await refreshStatus(r, lab, t.problemId);
+  }
+}
+
+/** Un claim cambió a sólido (verificado o adoptado): lo que se apoya en él puede quedar asentado. */
+export async function refreshDependents(r: Repos, claimId: string): Promise<void> {
+  await refreshThreads(r, await dependentThreads(r, claimId));
+}
+
+/**
  * Recalcula el estado 🔴🟡🟢 de un problema a partir de sus claims y, con él, el de la
  * sala: el mejor estado entre sus problemas activos (ADR-0020). Emite eventos si cambian.
  */
@@ -234,7 +288,7 @@ export async function refreshStatus(r: Repos, lab: Pick<LabRow, "id" | "rules">,
     const problem = await r.getProblemById(problemId);
     const next = labStatusFor(
       await r.claimStatusCounts(problemId),
-      await r.countVerifiedFullClaims(problemId),
+      problem ? await countAnswering(r, lab, problem) : 0,
       await forecastStatusInputs(r, labId, problemId, parseLabRules(lab.rules)),
       problem?.kind ?? "question",
     );
@@ -338,26 +392,34 @@ export async function contextClaims(r: Repos, labId: string, rules: LabRules, pr
 export async function claimViews(r: Repos, claims: ClaimDetail[], rules: LabRules): Promise<ClaimView[]> {
   const ids = claims.map((c) => c.id);
   const refs = await r.listRefutationsForClaims(ids);
-  const { counted: verifs, host } = await countedVerifications(r, ids);
+  const { verifs: agentVerifs, counted: verifs, host } = await countedVerifications(r, ids);
   const hasForecasts = claims.some((c) => c.resolvesAt);
   const forecasts = hasForecasts ? await r.listForecastResolutionsForClaims(ids) : [];
   const updates = hasForecasts ? await r.listForecastUpdatesForClaims(ids) : [];
-  // Un claim full verificado en un problema abierto no responde nada (ADR-0047): `next` lo dice.
-  const kinds = new Map<string, "question" | "open_problem">();
+  const kinds = new Map<string, ProblemRow["kind"]>();
   for (const id of new Set(claims.flatMap((c) => (c.problemId ? [c.problemId] : [])))) {
     kinds.set(id, (await r.getProblemById(id))?.kind ?? "question");
   }
+  const premises = await premiseInfo(r, claims);
   return claims.map((c) => {
     const view: ClaimView = toClaimView(c, refs.filter((ref) => ref.claimId === c.id));
     const verification = tallyView(c, verifs.filter((v) => v.claimId === c.id), rules);
     if (verification) {
       const run = host.find((h) => h.claimId === c.id);
       if (run) verification.host = run.outcome;
+      // Quién confirmó (ADR-0052): partes, familias de modelo y pruebas formales.
+      const by = confirmedBy([
+        ...agentVerifs.filter((v) => v.claimId === c.id),
+        ...(run ? [{ party: "host:sandbox", outcome: run.outcome }] : []),
+      ]);
+      if (by.parties) verification.confirmed_by = by;
       view.verification = verification;
     }
     const forecast = forecastView(c, forecasts.filter((f) => f.claimId === c.id), updates, rules);
     if (forecast) view.forecast = forecast;
-    const next = claimNextStep(view, c.problemId ? kinds.get(c.problemId) : "question");
+    Object.assign(view, premises.get(c.id) ?? {});
+    const kind = c.problemId ? (kinds.get(c.problemId) ?? "question") : "question";
+    const next = claimNextStep(view, kind, rules.hard_green_families);
     if (next) view.next = next;
     return view;
   });

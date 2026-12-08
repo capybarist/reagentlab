@@ -17,3 +17,5 @@ export * from "./oauth.js";
 export * from "./agent-keys.js";
 export * from "./arena.js";
 export * from "./review.js";
+export * from "./notebook.js";
+export * from "./rediscovery.js";

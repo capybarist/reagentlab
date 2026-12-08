@@ -126,8 +126,11 @@ export function labStatusFor(
   forecasts: { answered: boolean; consensus: boolean } = { answered: false, consensus: false },
   kind: ProblemKind = "question",
 ): LabStatus {
-  // Un problema abierto conocido no se da por respondido aquí (ADR-0047): como mucho, amarillo.
-  if ((verifiedFull > 0 || forecasts.answered) && kind !== "open_problem") return "green";
+  // Desde ADR-0051/0052 un problema abierto o un programa también puede responderse: el listón
+  // (claim asentado y confirmado por varias familias o de forma formal) ya lo aplica quien cuenta
+  // `verifiedFull`. `kind` queda por compatibilidad.
+  void kind;
+  if (verifiedFull > 0 || forecasts.answered) return "green";
   if ((counts.verified ?? 0) > 0 || (counts.adopted ?? 0) > 0 || forecasts.consensus) return "yellow";
   return "red";
 }

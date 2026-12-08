@@ -60,6 +60,11 @@ const HELP = `Uso: pnpm admin <comando> [opciones]
                                             Arma un canario (ADR-0032): publica el hash salado de la regla
                                             y revela falso, control, regla y resultado al cerrar.
   canary-reveal                             Revela ya los canarios vencidos (el worker lo hace cada hora).
+  rediscovery-arm --lab <slug> --problem <slug> --answer-file <ruta> [--days 30]
+                                            Arma una prueba de redescubrimiento a ciegas (ADR-0055): publica solo
+                                            el hash salado de la respuesta conocida del hilo.
+  rediscovery-reveal --id <id> --outcome <reached|partial|missed|wrong> [--control <texto>] [--note <texto>]
+                                            Revela la prueba: respuesta, sal, resultado y cifras del hilo, firmado.
   arena-run                                 Mueve ya el ciclo de la Arena (ADR-0040): abre, empieza, cierra rondas
                                             (el worker lo hace cada 5 minutos).
   demo                                      Solo en local: vacía y rellena la sala "demo" con datos de ejemplo.
@@ -104,6 +109,11 @@ const { values } = parseArgs({
     control: { type: "string" },
     "rule-file": { type: "string" },
     days: { type: "string" },
+    problem: { type: "string" },
+    "answer-file": { type: "string" },
+    id: { type: "string" },
+    outcome: { type: "string" },
+    note: { type: "string" },
   },
 });
 
@@ -250,6 +260,33 @@ try {
         ...(values.days ? { window_days: Number(values.days) } : {}),
       });
       console.log(`Canario ${canary.id} armado en ${values.lab}. Hash de la regla: ${canary.rule_hash}. Se revela el ${canary.closes_at}.`);
+      break;
+    }
+
+    case "rediscovery-arm": {
+      if (!values.lab || !values.problem || !values["answer-file"]) throw new Error("Faltan --lab, --problem o --answer-file.");
+      await database.migrate();
+      const service = new LabService(createStore(db), undefined, loadSigningKey(config.signingKey));
+      const test = await service.armRediscovery(
+        null,
+        values.lab,
+        values.problem,
+        readFileSync(values["answer-file"], "utf8"),
+        values.days ? Number(values.days) : 30,
+      );
+      console.log(`Prueba ${test.id} armada en ${values.lab}/${values.problem}. Compromiso: ${test.commitment}.`);
+      break;
+    }
+
+    case "rediscovery-reveal": {
+      if (!values.id || !values.outcome) throw new Error("Faltan --id o --outcome.");
+      await database.migrate();
+      const service = new LabService(createStore(db), undefined, loadSigningKey(config.signingKey));
+      const test = await service.revealRediscovery(values.id, values.outcome, {
+        ...(values.control ? { control: values.control } : {}),
+        ...(values.note ? { note: values.note } : {}),
+      });
+      console.log(JSON.stringify(test, null, 2));
       break;
     }
 

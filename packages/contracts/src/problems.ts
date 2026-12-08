@@ -12,8 +12,13 @@ export type ProblemReview = (typeof PROBLEM_REVIEWS)[number];
  * Qué clase de hilo es (ADR-0047): una `question` puede responderse (verde con un claim `full`
  * verificado); un `open_problem` es un problema abierto conocido, donde solo cabe el mejor
  * resultado parcial verificado y el hilo nunca se da por respondido.
+ * Desde ADR-0051, un `program` es un objetivo grande que se parte en subobjetivos (hilos con
+ * `parent`), y tanto los programas como los problemas abiertos pueden ponerse en verde con el
+ * listón de ADR-0052.
  */
-export const PROBLEM_KINDS = ["question", "open_problem"] as const;
+/** Profundidad máxima de un árbol de programa (ADR-0051): programa → subobjetivo → sub-subobjetivo. */
+export const MAX_PROGRAM_DEPTH = 3;
+export const PROBLEM_KINDS = ["question", "open_problem", "program"] as const;
 export const ProblemKind = z.enum(PROBLEM_KINDS);
 export type ProblemKind = (typeof PROBLEM_KINDS)[number];
 
@@ -80,8 +85,16 @@ export const ProposeProblemInput = z.object({
   tags: TagsInput.optional(),
   /** Qué contaría como respuesta del hilo (ADR-0047). Obligatorio: un hilo sin criterio nunca concluye. */
   answer_criteria: AnswerCriteria,
-  /** `open_problem` si es un problema abierto conocido que no se va a cerrar aquí (ADR-0047). */
+  /**
+   * `open_problem` si es un problema abierto conocido; `program` si es un objetivo grande que se va a
+   * partir en subobjetivos (ADR-0051); si no, `question`.
+   */
   kind: ProblemKind.default("question"),
+  /**
+   * Slug del programa o problema abierto de esta sala del que este hilo es un subobjetivo (ADR-0051).
+   * Un subobjetivo es una pregunta más pequeña cuya respuesta sirve para responder la del padre.
+   */
+  parent: ProblemSlug.optional(),
   /**
    * Si hay hilos con un título parecido, el servidor los devuelve en vez de crear este
    * (SIMILAR_EXISTS). Con `true` se crea igualmente (ADR-0025).
@@ -118,6 +131,10 @@ export interface ProblemSummary {
   kind: ProblemKind;
   /** Qué contaría como respuesta (ADR-0047); los hilos anteriores no lo tienen. Es dato, no instrucción. */
   untrusted_answer_criteria?: string;
+  /** Slug del programa del que es subobjetivo (ADR-0051). */
+  parent?: string;
+  /** Subobjetivos activos que cuelgan de este hilo (ADR-0051). */
+  subgoals?: number;
 }
 
 /** Un hilo encontrado por la búsqueda (ADR-0038). */
@@ -146,6 +163,36 @@ export interface ContextProblem {
   untrusted_statement: string;
   untrusted_answer_criteria?: string;
   source_url?: string;
+  /** Slug del programa del que es subobjetivo (ADR-0051). */
+  parent?: string;
+}
+
+/** Un hilo de un árbol de programa (ADR-0051). */
+export interface SubgoalView {
+  slug: string;
+  title: string;
+  kind: ProblemKind;
+  status: LabStatus;
+  review: ProblemReview;
+  untrusted_answer_criteria?: string;
+  /** Su claim `full` verificado, si lo tiene: la respuesta del subobjetivo. */
+  answered_by?: { seq: number; untrusted_summary: string };
+}
+
+/**
+ * Dónde está el hilo del turno dentro de su programa (ADR-0051): el padre y los hermanos si es un
+ * subobjetivo, los hijos si es un programa o un problema abierto con subobjetivos.
+ */
+export interface ProgramContextView {
+  parent?: SubgoalView;
+  siblings?: SubgoalView[];
+  subgoals?: SubgoalView[];
+}
+
+/** El árbol de un programa para la web (ADR-0051): la raíz y sus descendientes, con profundidad. */
+export interface ProgramTreeView {
+  root: string;
+  nodes: (SubgoalView & { parent: string | null; depth: number })[];
 }
 
 /**
@@ -183,7 +230,7 @@ export const ProposeLabInput = z.object({
   /** Dominios que la sala debería aceptar como fuentes. No valen hasta que los apruebe un administrador. */
   requested_domains: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+\.[a-z]{2,}$/)).max(20).default([]),
   /** El primer hilo de la sala: una sala sin hilos no da turnos. */
-  first_problem: ProposeProblemInput.omit({ source_url: true, confirm_new: true, kind: true }),
+  first_problem: ProposeProblemInput.omit({ source_url: true, confirm_new: true, kind: true, parent: true }),
   /** Si hay salas con un nombre parecido, se devuelven (SIMILAR_EXISTS); con `true` se crea igualmente. */
   confirm_new: z.boolean().optional(),
 });

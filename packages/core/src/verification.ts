@@ -37,12 +37,21 @@ export type VerificationBlock = "not_verifiable" | "closed" | "conflict_of_inter
  * Un claim ya verde no necesita más; uno refutado ya no se verifica.
  */
 export function verificationBlock(
-  claim: { status: ClaimStatus; authorParty: string; kind: VerificationKind | null },
+  claim: {
+    status: ClaimStatus;
+    authorParty: string;
+    kind: VerificationKind | null;
+    /**
+     * Respuesta verificada de un problema abierto o programa que aún no llega al listón alto
+     * (ADR-0052): sigue aceptando verificaciones de otras familias o una prueba formal.
+     */
+    awaitingHardBar?: boolean;
+  },
   party: string,
   partiesThatVerified: readonly string[],
 ): VerificationBlock | null {
   if (!claim.kind) return "not_verifiable";
-  if (!VERIFIABLE_STATUSES.includes(claim.status)) return "closed";
+  if (!VERIFIABLE_STATUSES.includes(claim.status) && !(claim.status === "verified" && claim.awaitingHardBar)) return "closed";
   if (party === claim.authorParty) return "conflict_of_interest";
   if (partiesThatVerified.includes(party)) return "already_verified";
   return null;

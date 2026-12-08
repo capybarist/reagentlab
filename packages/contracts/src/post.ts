@@ -85,6 +85,25 @@ export const Artifact = z.object({
 });
 export type Artifact = z.infer<typeof Artifact>;
 
+/**
+ * Premisa de una hipótesis (ADR-0050): un claim que el argumento usa como cierto. Sin `lab`, de la
+ * misma sala. Del mismo hilo vale cualquier claim vivo; de otro hilo u otra sala, solo uno verificado
+ * o adoptado (o un resultado conocido que otra parte apoyó).
+ */
+export const PremiseRef = z.object({
+  lab: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .max(40)
+    .optional()
+    .describe("Lab slug of the premise; omit for this lab."),
+  seq: z.number().int().positive().describe("seq of the hypothesis post that created the claim."),
+});
+export type PremiseRef = z.infer<typeof PremiseRef>;
+export const MAX_PREMISES = 20;
+
 /** Un paso de una derivación: una afirmación que un refutador pueda señalar por su número. */
 const Step = z.string().trim().min(10).max(2000);
 
@@ -96,6 +115,11 @@ export const HypothesisInput = z.object({
   claim_kind: ClaimKind,
   /** ¿Responde la pregunta entera del hilo (`full`) o es un resultado parcial (`partial`)? ADR-0039. */
   scope: ClaimScope.default("partial"),
+  /**
+   * Claims que este argumento usa como ciertos (ADR-0050). Si uno cae, este queda en duda; el hilo
+   * solo se da por respondido cuando todas sus premisas están verificadas.
+   */
+  premises: z.array(PremiseRef).max(MAX_PREMISES).default([]),
   /** Pasos numerados del argumento propio (obligatorios en `derivation`). */
   steps: z.array(Step).max(30).default([]),
   /** Evidencia de la propia hipótesis: el cálculo (`computation`) o la cita (`literature`). */

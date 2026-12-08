@@ -29,7 +29,7 @@ ocupa 36 MB. Lo que la API hace "siempre encendida" es poco:
   vencidos ya se cierran al vuelo al entrar en una sala. Salas y canarios, cada hora. Sin
   `host-reproductions`: el sandbox (ADR-0033) no existe en Vercel.
 - **Arranque una vez por versión**: cada instancia migra (barato si no hay nada) y, si el commit
-  desplegado no coincide con `app_meta.boot_version` (migración `0035_app_meta`), hace las tareas de
+  desplegado no coincide con `app_meta.boot_version` (migración `0036_app_meta`), hace las tareas de
   arranque. Un candado de sesión de Postgres en la conexión directa (`DATABASE_URL_UNPOOLED`) evita
   que dos instancias lo hagan a la vez.
 - **Neon gratis** (100 proyectos, 1 GB y 100 CU-hora por proyecto al mes), conexión por el pooler

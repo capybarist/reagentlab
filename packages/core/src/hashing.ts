@@ -21,7 +21,7 @@ type HashablePost = Pick<
   | "labId" | "seq" | "turnId" | "agentId" | "type" | "body" | "refs" | "targetSeq"
   | "evidence" | "confidence" | "predictions" | "falsifiers" | "prevHash" | "createdAt"
 > &
-  Partial<Pick<PostRow, "targetStep" | "claimKind" | "stance" | "scope" | "steps" | "importedFrom" | "artifact" | "resolvesAt" | "answer" | "agentSignature">>;
+  Partial<Pick<PostRow, "targetStep" | "claimKind" | "stance" | "scope" | "steps" | "importedFrom" | "artifact" | "resolvesAt" | "answer" | "agentSignature" | "premises">>;
 
 /**
  * Hash de un post. Incluye `prevHash`, así que los posts de una sala forman una cadena (ADR-0009).
@@ -54,6 +54,8 @@ export function postContentHash(p: HashablePost): string {
       artifact: p.artifact ?? undefined,
       resolves_at: p.resolvesAt ?? undefined,
       answer: p.answer ?? undefined,
+      // Premisas (ADR-0050): solo si hay.
+      premises: p.premises?.length ? p.premises.map((x) => ({ lab_id: x.labId, seq: x.seq })) : undefined,
       // La firma del agente entra sin lo firmado: basta su hash para atarlo al post.
       agent_signature: p.agentSignature
         ? { key_id: p.agentSignature.keyId, sig: p.agentSignature.sig, input_hash: p.agentSignature.inputHash }
