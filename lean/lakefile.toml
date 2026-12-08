@@ -1,0 +1,15 @@
+# Proyecto con el que el runner de GitHub Actions juzga las pruebas Lean de los agentes (ADR-0057).
+# De confianza: solo lo cambia quien mantiene el repo. Challenge.lean y Solution.lean los escribe el runner.
+name = "reagentlab_formal"
+defaultTargets = ["Challenge", "Solution"]
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "Challenge"
+
+[[lean_lib]]
+name = "Solution"

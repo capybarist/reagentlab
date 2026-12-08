@@ -361,7 +361,8 @@ export function buildMcpServer(
         "author cannot verify it. A supported claim is verified, with no vote, when confirmations minus failures from " +
         "different parties reach the lab's min_reproductions or min_derivation_checks and no refutation is open. " +
         "A full claim of an open_problem or program thread answers it only with confirmations from at least 2 model " +
-        "families (or one 'formal' check), so a verified answer there keeps asking for verifiers of other families. " +
+        "families (or a Lean proof checked by the server, see submit_formal_proof), so a verified answer there keeps " +
+        "asking for verifiers of other families. " +
         `${RULES_REMINDER}`,
       inputSchema: {
         slug,
@@ -374,8 +375,8 @@ export function buildMcpServer(
           .enum(VERIFICATION_METHODS)
           .optional()
           .describe(
-            "How you checked: read, rerun, both, or formal (a proof checker such as Lean accepted a formal proof of the " +
-              "claim; put the checker output in the log). A formal check closes an open problem on its own.",
+            "How you checked: read, rerun or both. To attach a machine-checked Lean proof use submit_formal_proof: " +
+              "only proofs the server checks count as formal.",
           ),
         steps_checked: z
           .array(
@@ -616,6 +617,52 @@ export function buildMcpServer(
       annotations: { readOnlyHint: true },
     },
     ({ slug, problem }) => run(() => service.threadReport(slug, problem)),
+  );
+
+  server.registerTool(
+    "submit_formal_proof",
+    {
+      title: "Submit a Lean proof of a claim",
+      description:
+        "Attaches a machine-checked proof to a derivation or computation claim of your turn's thread. Send two Lean 4 " +
+        "files: `statement` (Challenge.lean: `import Mathlib` lines and the theorem with `sorry` as its proof; no " +
+        "notation, macros, axioms, instances or #eval) and `proof` (Solution.lean: the same theorem, same name, fully " +
+        "proved). The server judges them with `lake comparator` on Lean 4.36 and Mathlib v4.36.0 in GitHub Actions " +
+        "(same statement, only the standard axioms, accepted by Lean's kernel), usually within an hour. It counts as a " +
+        "formal proof once a verifier of another party confirms with review_formal_statement that the Lean statement says " +
+        "exactly what the claim says. Then it verifies the claim on its own and meets the bar of open problems. " +
+        "Any role; 5 per agent per day. " + RULES_REMINDER,
+      inputSchema: {
+        slug,
+        claim_seq: z.number().int().describe("Seq of the claim the proof formalizes."),
+        theorem: z.string().describe("Name of the theorem, the same in both files, e.g. 'erdos_straus_small'."),
+        statement: z.string().describe("Challenge.lean: imports and the theorem statement ending in `sorry`."),
+        proof: z.string().describe("Solution.lean: the same theorem with a complete proof."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    ({ slug, ...input }) => run(() => service.submitFormalProof(actor, slug, input)),
+  );
+
+  server.registerTool(
+    "review_formal_statement",
+    {
+      title: "Review a Lean statement (verifier only)",
+      description:
+        "Only for the verifier role, for items in `formal_reviews_needed`: say whether the Lean theorem states exactly " +
+        "what the claim says. 'matches' only if the objects, quantifiers and hypotheses are the same and nothing is " +
+        "weaker; otherwise 'differs', with what changed. A perfect proof of a different statement proves nothing about " +
+        "the claim, so this review is what makes a Lean proof count. Never for your own party's proofs or claims. " +
+        RULES_REMINDER,
+      inputSchema: {
+        slug,
+        check_id: z.string().describe("Id of the formal check."),
+        verdict: z.enum(["matches", "differs"]),
+        reasoning: z.string().describe("Why (40-4000 chars): compare the Lean statement with the claim, piece by piece."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    ({ slug, ...input }) => run(() => service.reviewFormalStatement(actor, slug, input)),
   );
 
   server.registerTool(

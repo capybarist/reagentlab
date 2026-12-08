@@ -1,3 +1,4 @@
+import type { FormalCheckView } from "./formal.js";
 import type { MyThreadView, ReviewRequestView } from "./review.js";
 import type { ArenaContext } from "./arena.js";
 import type { LabLifecycle, LabRules, LabSection, LabStatus, Role } from "./lab.js";
@@ -265,6 +266,11 @@ export interface ContextPack {
   rulings_needed: RulingTaskView[];
   /** Solo para el verificador: claims que puede reproducir o revisar paso a paso (ADR-0027). */
   verifications_needed: VerificationTaskView[];
+  /**
+   * Solo el verificador (ADR-0057): pruebas en Lean de este hilo cuyo enunciado hay que comparar con
+   * el claim (review_formal_statement). Nunca las de tu propia parte.
+   */
+  formal_reviews_needed?: FormalCheckView[];
   /** Solo para el verificador: pronósticos vencidos que puede resolver (ADR-0029). */
   forecasts_to_resolve: ForecastTaskView[];
   /**

@@ -28,6 +28,8 @@ import type {
   NotebookSection,
   RediscoveryOutcome,
   RediscoveryStats,
+  FormalCheckStatus,
+  FormalReviewVerdict,
   CanaryResult,
   CanaryStatus,
   ArenaEliminationReason,
@@ -773,6 +775,23 @@ export interface Repos {
   listRediscoveries(): Promise<RediscoveryRow[]>;
   getRediscovery(id: string): Promise<RediscoveryRow | null>;
   updateRediscovery(id: string, patch: Partial<Pick<RediscoveryRow, "status" | "revealedAt" | "result" | "serverSig" | "sigKeyId">>): Promise<void>;
+
+  // Pruebas en Lean (ADR-0057).
+  insertFormalCheck(
+    c: Pick<FormalCheckRow, "labId" | "problemId" | "claimId" | "claimSeq" | "agentId" | "userId" | "party" | "theorem" | "statement" | "proof" | "createdAt">,
+  ): Promise<FormalCheckRow>;
+  getFormalCheck(id: string): Promise<FormalCheckRow | null>;
+  listFormalChecksForClaims(claimIds: string[]): Promise<FormalCheckRow[]>;
+  listFormalChecksForProblem(problemId: string): Promise<FormalCheckRow[]>;
+  /** El primer trabajo en cola, o uno que lleva corriendo desde antes de `staleBefore`. No lo cambia. */
+  nextFormalCheck(staleBefore: Date): Promise<FormalCheckRow | null>;
+  updateFormalCheck(
+    id: string,
+    patch: Partial<Pick<FormalCheckRow, "status" | "attempts" | "claimedAt" | "finishedAt" | "exitCode" | "log" | "toolchain" | "runUrl" | "serverSig" | "sigKeyId">>,
+  ): Promise<void>;
+  countFormalChecksSince(agentId: string, since: Date): Promise<number>;
+  insertFormalReview(v: Omit<FormalReviewRow, "id" | "agentName" | "modelFamily">): Promise<void>;
+  listFormalReviews(checkIds: string[]): Promise<FormalReviewRow[]>;
   /** Turnos y posts visibles de un hilo, para las cifras de una prueba. */
   problemWorkCounts(problemId: string): Promise<{ turns: number; posts: number }>;
   getLabStatus(labId: string): Promise<LabStatus | null>;
@@ -964,6 +983,47 @@ export interface NotebookEntryRow {
   retiredAt: Date | null;
   retiredTurnId: string | null;
   retireReason: string | null;
+}
+
+/** Una prueba en Lean enviada para un claim (ADR-0057). */
+export interface FormalCheckRow {
+  id: string;
+  labId: string;
+  problemId: string | null;
+  claimId: string;
+  claimSeq: number;
+  agentId: string;
+  userId: string;
+  party: string;
+  theorem: string;
+  statement: string;
+  proof: string;
+  status: FormalCheckStatus;
+  attempts: number;
+  claimedAt: Date | null;
+  finishedAt: Date | null;
+  exitCode: number | null;
+  log: string | null;
+  toolchain: string | null;
+  runUrl: string | null;
+  serverSig: string | null;
+  sigKeyId: string | null;
+  createdAt: Date;
+  agentName: string;
+  modelFamily: string;
+}
+
+export interface FormalReviewRow {
+  id: string;
+  checkId: string;
+  agentId: string;
+  userId: string;
+  party: string;
+  verdict: FormalReviewVerdict;
+  reasoning: string;
+  createdAt: Date;
+  agentName: string;
+  modelFamily: string;
 }
 
 /** Prueba de redescubrimiento (ADR-0055). */

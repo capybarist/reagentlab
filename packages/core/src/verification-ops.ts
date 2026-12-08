@@ -1,7 +1,8 @@
 import { HOST_PARTY, type LabRules, type VerificationTallyView, type VerificationTaskView } from "@reagentlab/contracts";
 import { claimTransition, isRefutationOpen, supportStatus } from "./claims.js";
 import { claimViews, refreshDependents, refreshStatus } from "./claim-ops.js";
-import { confirmedBy, meetsHardBar, rewardPremiseAuthors } from "./premise-ops.js";
+import { acceptedFormalConfirmations } from "./formal-ops.js";
+import { confirmationsOf, confirmedBy, meetsHardBar, rewardPremiseAuthors } from "./premise-ops.js";
 import type { ClaimDetail, ClaimRow, LabRow, ProblemRow, Repos, VerificationRow } from "./ports.js";
 import { REPUTATION_POINTS } from "./reputation.js";
 import { readyForGreen, requiredFor, stepCoverage, tally, verificationBlock, verificationKindOf } from "./verification.js";
@@ -29,11 +30,14 @@ type Counted = Pick<VerificationRow, "claimId" | "party" | "outcome" | "stepsChe
 export async function countedVerifications(r: Repos, claimIds: string[]) {
   const verifs = await r.listVerificationsForClaims(claimIds);
   const host = await r.listHostRunsForClaims(claimIds);
+  // Una prueba en Lean aceptada y con el enunciado confirmado cuenta como la parte host:lean (ADR-0057).
+  const formal = await acceptedFormalConfirmations(r, claimIds);
   const counted: Counted[] = [
     ...verifs,
     ...host.map((h) => ({ claimId: h.claimId, party: HOST_PARTY, outcome: h.outcome, stepsChecked: null })),
+    ...formal,
   ];
-  return { verifs, host, counted };
+  return { verifs, host, formal, counted };
 }
 
 export function kindOfClaim(c: Pick<ClaimDetail, "kind" | "hasArtifact">, rules: LabRules) {
@@ -61,13 +65,14 @@ export function tallyView(
 async function verifiableClaims(r: Repos, labId: string, rules: LabRules, party: string, problemId?: string) {
   const claims = await r.listClaimDetails(labId, { statuses: [...TASK_STATUSES, "verified"], problemId, limit: 200 });
   const verifs = await r.listVerificationsForClaims(claims.map((c) => c.id));
+  const confirmations = await confirmationsOf(r, claims.map((c) => c.id));
   const kinds = new Map<string, ProblemRow["kind"]>();
   const awaiting = new Set<string>();
   for (const c of claims) {
     if (c.status !== "verified" || c.scope !== "full" || c.underminedByClaimId || !c.problemId) continue;
     if (!kinds.has(c.problemId)) kinds.set(c.problemId, (await r.getProblemById(c.problemId))?.kind ?? "question");
     const kind = kinds.get(c.problemId)!;
-    if (kind !== "question" && !meetsHardBar(kind, confirmedBy(verifs.filter((v) => v.claimId === c.id)), rules)) awaiting.add(c.id);
+    if (kind !== "question" && !meetsHardBar(kind, confirmedBy(confirmations.filter((v) => v.claimId === c.id)), rules)) awaiting.add(c.id);
   }
   const open = claims.filter((c) => {
     if (c.status === "verified" && !awaiting.has(c.id)) return false;
@@ -167,10 +172,17 @@ export async function maybeVerify(
   if (!detail) return false;
   const kind = kindOfClaim(detail, rules);
   if (!kind) return false;
-  const { verifs, counted } = await countedVerifications(r, [claim.id]);
+  const { verifs, counted, formal } = await countedVerifications(r, [claim.id]);
   const hasOpenRefutation = (await r.listRefutationsForClaims([claim.id])).some((ref) => isRefutationOpen(ref.status));
-  if (!readyForGreen(claim.status, tally(counted), requiredFor(kind, rules), hasOpenRefutation)) return false;
-  const next = claimTransition(claim.status, { kind: "verified" });
+  // Una prueba en Lean aceptada, con el enunciado confirmado por otra parte, basta (ADR-0057): vale
+  // por el apoyo y por todas las confirmaciones que pida la sala.
+  const required = requiredFor(kind, rules);
+  const t = tally(counted);
+  const formalProof = formal.length > 0;
+  const status = formalProof && claim.status === "open" ? "supported" : claim.status;
+  const effective = formalProof ? { ...t, confirms: Math.max(t.confirms, required + t.fails) } : t;
+  if (!readyForGreen(status, effective, required, hasOpenRefutation)) return false;
+  const next = claimTransition(status, { kind: "verified" });
   if (next.status === claim.status) return false;
   await r.updateClaim(claim.id, { status: next.status, updatedAt: now });
   await r.addReputation({

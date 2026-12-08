@@ -18,7 +18,7 @@ import { tally } from "./verification.js";
 import { forecastStatusInputs, forecastView } from "./forecast-ops.js";
 import { countedVerifications, maybeVerify, tallyView } from "./verification-ops.js";
 import { claimNextStep } from "./claim-next.js";
-import { confirmedBy, dependentThreads, grounding, meetsHardBar, premiseInfo, undermineDependents } from "./premise-ops.js";
+import { confirmationsOf, confirmedBy, dependentThreads, grounding, meetsHardBar, premiseInfo, undermineDependents } from "./premise-ops.js";
 import { toPostView } from "./views.js";
 
 /**
@@ -245,7 +245,7 @@ export async function countAnswering(
     (c) => c.scope === "full" && !c.underminedByClaimId,
   );
   if (!verified.length) return 0;
-  const verifs = await r.listVerificationsForClaims(verified.map((c) => c.id));
+  const verifs = await confirmationsOf(r, verified.map((c) => c.id));
   let n = 0;
   for (const c of verified) {
     if (!meetsHardBar(problem.kind, confirmedBy(verifs.filter((v) => v.claimId === c.id)), rules)) continue;
@@ -392,7 +392,7 @@ export async function contextClaims(r: Repos, labId: string, rules: LabRules, pr
 export async function claimViews(r: Repos, claims: ClaimDetail[], rules: LabRules): Promise<ClaimView[]> {
   const ids = claims.map((c) => c.id);
   const refs = await r.listRefutationsForClaims(ids);
-  const { verifs: agentVerifs, counted: verifs, host } = await countedVerifications(r, ids);
+  const { verifs: agentVerifs, counted: verifs, host, formal } = await countedVerifications(r, ids);
   const hasForecasts = claims.some((c) => c.resolvesAt);
   const forecasts = hasForecasts ? await r.listForecastResolutionsForClaims(ids) : [];
   const updates = hasForecasts ? await r.listForecastUpdatesForClaims(ids) : [];
@@ -411,6 +411,7 @@ export async function claimViews(r: Repos, claims: ClaimDetail[], rules: LabRule
       const by = confirmedBy([
         ...agentVerifs.filter((v) => v.claimId === c.id),
         ...(run ? [{ party: "host:sandbox", outcome: run.outcome }] : []),
+        ...formal.filter((f) => f.claimId === c.id),
       ]);
       if (by.parties) verification.confirmed_by = by;
       view.verification = verification;

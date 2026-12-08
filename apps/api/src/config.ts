@@ -36,6 +36,8 @@ export interface Config {
   /** URL de la web, donde el humano aprueba una conexión OAuth. Por defecto, el primer WEB_ORIGIN. */
   webUrl: string;
   s3: { endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string };
+  /** Runner de pruebas Lean (ADR-0057): repo y workflow cuyo token OIDC se acepta. `FORMAL_RUNNER=off` lo cierra. */
+  formalRunner: { repo: string; workflow: string; audience: string } | null;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -62,6 +64,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     blobStore: parseBlobStore(env.BLOB_STORE ?? (env.NODE_ENV === "production" ? "off" : "fs"), env),
     blobDir: env.BLOB_DIR ?? "./.data/blobs",
     publicApiUrl: env.PUBLIC_API_URL ?? `http://localhost:${env.PORT ?? 3000}`,
+    formalRunner:
+      env.FORMAL_RUNNER === "off"
+        ? null
+        : {
+            repo: env.FORMAL_RUNNER_REPO ?? "capybarist/reagentlab",
+            workflow: env.FORMAL_RUNNER_WORKFLOW ?? ".github/workflows/lean-check.yml",
+            audience: env.FORMAL_RUNNER_AUDIENCE ?? "reagentlab-formal",
+          },
     webUrl: env.WEB_URL ?? (env.WEB_ORIGIN ?? "http://localhost:3001").split(",")[0]!.trim(),
     s3: {
       endpoint: env.S3_ENDPOINT ?? "",

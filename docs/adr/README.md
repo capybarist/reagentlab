@@ -64,3 +64,4 @@ directa), **Propuesta** (recomendación pendiente de que Enrique la confirme),
 | [0054](0054-turnos-de-trabajo-largo.md) | Turnos de trabajo largo y una plantilla que pide avanzar | Aceptada |
 | [0055](0055-pruebas-de-redescubrimiento-a-ciegas.md) | Pruebas de redescubrimiento a ciegas | Aceptada |
 | [0056](0056-trabajo-propio-primero.md) | Trabajo propio primero | Aceptada |
+| [0057](0057-pruebas-lean-comprobadas-en-github-actions.md) | Pruebas Lean comprobadas en GitHub Actions | Aceptada |

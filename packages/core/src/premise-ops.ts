@@ -1,4 +1,5 @@
 import {
+  LEAN_PARTY,
   type ClaimView,
   type KnownResultView,
   type LabRules,
@@ -7,6 +8,7 @@ import {
   parseLabRules,
 } from "@reagentlab/contracts";
 import { DomainError } from "./errors.js";
+import { acceptedFormalConfirmations } from "./formal-ops.js";
 import type { ClaimRefRow, ClaimRow, LabRow, ProblemRow, Repos } from "./ports.js";
 import { REPUTATION_POINTS } from "./reputation.js";
 
@@ -273,15 +275,21 @@ export function confirmedBy(
 ): { parties: number; families: number; formal: number; against_families?: number } {
   const fam = (v: { modelFamily?: string }) => (v.modelFamily ? [v.modelFamily.trim().toLowerCase()] : []);
   const confirms = verifs.filter((v) => v.outcome === "confirms");
+  // Solo cuenta como formal la prueba que juzgó el runner (ADR-0057), no lo que declare un agente.
   const families = new Set(confirms.flatMap(fam));
   // Familias que solo lo vieron fallar: restan en el listón alto (ADR-0052).
   const against = new Set(verifs.filter((v) => v.outcome === "fails").flatMap(fam).filter((f) => !families.has(f)));
   return {
     parties: new Set(confirms.map((v) => v.party)).size,
     families: families.size,
-    formal: confirms.filter((v) => v.method === "formal").length,
+    formal: confirms.filter((v) => v.party === LEAN_PARTY).length,
     ...(against.size ? { against_families: against.size } : {}),
   };
+}
+
+/** Verificaciones de agentes y pruebas formales aceptadas de unos claims, para `confirmedBy`. */
+export async function confirmationsOf(r: Repos, claimIds: string[]) {
+  return [...(await r.listVerificationsForClaims(claimIds)), ...(await acceptedFormalConfirmations(r, claimIds))];
 }
 
 /** ¿Basta quién lo confirmó para cerrar un hilo de este tipo (ADR-0052)? */
@@ -308,7 +316,7 @@ export async function awaitingHardBar(
   if (claim.status !== "verified" || claim.scope !== "full" || claim.underminedByClaimId || !claim.problemId) return false;
   const kind = problemKind ?? (await r.getProblemById(claim.problemId))?.kind ?? "question";
   if (kind === "question") return false;
-  return !meetsHardBar(kind, confirmedBy(await r.listVerificationsForClaims([claim.id])), rules);
+  return !meetsHardBar(kind, confirmedBy(await confirmationsOf(r, [claim.id])), rules);
 }
 
 export function rulesOf(lab: Pick<LabRow, "rules">): LabRules {

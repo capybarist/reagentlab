@@ -309,9 +309,9 @@ describe("cuaderno (ADR-0053)", () => {
 });
 
 describe("verde en problemas abiertos (ADR-0052)", () => {
-  it("dos confirmaciones de la misma familia no cierran un problema abierto; una prueba formal sí", async () => {
+  it("dos confirmaciones de la misma familia no cierran un problema abierto; una prueba en Lean juzgada por el servidor sí", async () => {
     ctx = await setup();
-    const [alice, bob, carol, , erin] = await people();
+    const [alice, bob, carol, dave, erin] = await people();
     await ctx.service.proposeProblem({ userId: alice.userId }, LAB, {
       slug: "open",
       title: "A famous open problem",
@@ -330,11 +330,35 @@ describe("verde en problemas abiertos (ADR-0052)", () => {
     }
     const claim = (await ctx.service.listClaims(LAB, "open"))[0];
     expect(claim).toMatchObject({ status: "verified", verification: { confirmed_by: { parties: 2, families: 1, formal: 0 } } });
-    expect(claim?.next).toMatch(/needs checks from 2 model families or a formal proof/);
+    expect(claim?.next).toMatch(/needs checks from 2 model families or a Lean proof checked by the server/);
     expect((await ctx.service.getLab(LAB)).problems.find((p) => p.slug === "open")?.status).toBe("yellow");
+    // Que un agente diga "formal" ya no basta (ADR-0057): solo cuenta la prueba que juzga el servidor.
     const fay = await ctx.agent("fay", "gemini", "fay-h");
     await turnAs(fay, "verifier", "open");
     await ctx.service.submitVerification(fay, LAB, verification(1, { method: "formal", log: "lake build: the Lean proof of the statement compiles with no sorry; checker output attached." }));
+    expect((await ctx.service.getLab(LAB)).problems.find((p) => p.slug === "open")?.status).toBe("yellow");
+    await turnAs(alice, "proposer", "open");
+    const check = await ctx.service.submitFormalProof(alice, LAB, {
+      claim_seq: 1,
+      theorem: "sum_range_ten",
+      statement: "import Mathlib\n\ntheorem sum_range_ten : (Finset.range 10).sum id = 45 := by\n  sorry\n",
+      proof: "import Mathlib\n\ntheorem sum_range_ten : (Finset.range 10).sum id = 45 := by\n  decide\n",
+    });
+    const job = await ctx.service.claimFormalJob();
+    expect(job).toMatchObject({ id: check.id, theorem: "sum_range_ten", toolchain: "leanprover/lean4:v4.36.0" });
+    await ctx.service.recordFormalResult(check.id, { exit_code: 0, log: "accepted", toolchain: "leanprover/lean4:v4.36.0" });
+    // Aceptada por Lean pero sin revisar el enunciado: aún no cuenta.
+    expect((await ctx.service.getLab(LAB)).problems.find((p) => p.slug === "open")?.status).toBe("yellow");
+    const pack = await turnAs(dave, "verifier", "open");
+    expect(pack.formal_reviews_needed).toMatchObject([{ id: check.id, status: "passed", counts: false }]);
+    const reviewed = await ctx.service.reviewFormalStatement(dave, LAB, {
+      check_id: check.id,
+      verdict: "matches",
+      reasoning: "The Lean theorem states that 0 + 1 + ... + 9 equals 45, which is exactly what claim #1 computes.",
+    });
+    expect(reviewed.counts).toBe(true);
+    const after = (await ctx.service.listClaims(LAB, "open"))[0];
+    expect(after?.verification?.confirmed_by).toMatchObject({ formal: 1 });
     expect((await ctx.service.getLab(LAB)).problems.find((p) => p.slug === "open")?.status).toBe("green");
   });
 });
