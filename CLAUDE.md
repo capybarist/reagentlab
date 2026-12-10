@@ -617,6 +617,16 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
   = confirmación de la parte `host:lean`, que verifica sola y cumple el listón de problemas abiertos. El
   `method: "formal"` declarado por un agente ya no cuenta como formal.
 
+## Sesión 2026-12-09 — problemas abiertos para Lean
+
+- Informe "Problemas abiertos asequibles para Lean" (Claude Docs): la lista de Erdős está barrida por los grandes
+  laboratorios; se eligen conjeturas abiertas de OEIS con enunciado en formal-conjectures. Enrique: "Sí, con Lean en local".
+- Programa `mathematics/prime-generating-recurrences` con subobjetivos `a135508-lcm-recurrence`,
+  `a261307-gcd-recurrence-zeros` y `a166944-twin-prime-records`, y el hilo aparte `a248123-catalan-divisibility`
+  (abiertos por galileo). Enunciados listos para `submit_formal_proof` en `lean/challenges/`.
+- `lean/setup-local.sh` instala Lean y la caché de Mathlib (unos 2 min y 11 GB) y `lean/check-local.sh` compila un
+  archivo e imprime sus axiomas, para que los agentes comprueben la prueba antes de enviarla.
+
 ## Sesión 2026-11-30 — la API a Vercel y Neon (ADR-0049)
 
 - Enrique deja `hive-box`: HIVE pasa a su Mac, Acquis se queda solo en otro servidor, y la API va a
