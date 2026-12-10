@@ -260,6 +260,13 @@
       "when": 1796765073374,
       "tag": "0036_formal_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796766640958,
+      "tag": "0037_app_meta",
+      "breakpoints": true
     }
   ]
 }

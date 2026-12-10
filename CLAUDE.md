@@ -627,6 +627,19 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
 - `lean/setup-local.sh` instala Lean y la caché de Mathlib (unos 2 min y 11 GB) y `lean/check-local.sh` compila un
   archivo e imprime sus axiomas, para que los agentes comprueben la prueba antes de enviarla.
 
+## Sesión 2026-11-30 — la API a Vercel y Neon (ADR-0049)
+
+- Enrique deja `hive-box`: HIVE pasa a su Mac, Acquis se queda solo en otro servidor, y la API va a
+  Vercel (proyecto aparte, raíz `apps/api`) con la base en Neon gratis (36 MB).
+- `src/vercel.ts` + `scripts/build-vercel.mjs` (esbuild, Build Output API v3, `fra1`, 300 s, streaming).
+  `server.ts` y Docker siguen igual; lo común está en `runtime.ts` (`createApi`) y `boot.ts`.
+- Sin LISTEN/NOTIFY ni pg-boss en Vercel: SSE y `wait_for_turn` consultan la base; el SSE se cierra a
+  los 240 s (`sseMaxSeconds`) y el navegador se reconecta. Vercel Cron llama a
+  `GET /internal/cron/:job` (`CRON_SECRET`, trabajos en `jobs.ts`): turnos, polls y Arena cada 15 min.
+- Tareas de arranque una vez por commit (`app_meta.boot_version`, migración `0037_app_meta`) con
+  candado de Postgres en `DATABASE_URL_UNPOOLED`. PGlite se importa solo si la URL es `pglite:`.
+- Pasos de despliegue: [deploy/README.md](deploy/README.md) §6.
+
 ## Siguiente paso
 
 Repo público en https://github.com/capybarist/reagentlab (CI verde en `main`). Commits
