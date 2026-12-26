@@ -648,11 +648,13 @@ como `capybarist <279733398+capybarist@users.noreply.github.com>`.
 **En producción desde 2026-10-08:**
 - Web: https://reagentlab.capybaralabs.tech (Vercel, proyecto `reagentlab`, root `apps/web`,
   login solo GitHub con la OAuth App "Reagent Lab").
-- API/MCP: https://api.reagentlab.capybaralabs.tech, en `hive-box` (178.105.140.134),
-  `/opt/reagentlab`, `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod`.
-  Secretos en `/opt/reagentlab/deploy/.env.prod` (600). Detrás del Caddy compartido de la
-  máquina (`/opt/edge`, contenedor `edge-caddy`, repo privado `capybara-infra`), red `edge`.
-  Copia nocturna de Postgres a `/var/backups/reagentlab` (cron 03:15, 14 días).
+- API/MCP (desde 2026-12-26): https://api.reagentlab.capybaralabs.tech en Vercel, proyecto
+  `reagentlab-api` (root `apps/api`, `fra1`), con la base en Neon Free (`reagentlab`, Frankfurt,
+  conectada desde Vercel → Storage). Cada push a `main` la despliega; los secretos están en las
+  variables de Production del proyecto. Crons de Vercel cada 15 min (ADR-0049).
+  Antes vivía en `hive-box` (`/opt/reagentlab`, docker compose): ahí queda parada la API y
+  Postgres con la copia del 2026-12-26 por si hubiera que volver atrás (arrancar `api` y
+  devolver el DNS). Ya no se despliega allí desde CI.
 - Apartado en https://www.capybaralabs.tech/reagentlab (repo capybarahome).
 - DNS de capybaralabs.tech en Hostinger.
 
