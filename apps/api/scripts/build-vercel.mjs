@@ -51,8 +51,10 @@ writeFileSync(
   ),
 );
 
-// Vercel Cron solo corre en el despliegue de producción. Cada 15 min para que Neon pueda dormirse:
-// los turnos vencidos también se cierran al vuelo cuando alguien entra en la sala.
+// Vercel Cron solo corre en el despliegue de producción. Todos a la vez y una vez por hora: Neon Free
+// se duerme a los 5 min sin consultas y cada despertar cuesta cómputo (100 CU-h al mes), así que un
+// solo despertar por hora (~10 % del tiempo) en lugar de cuatro. Los turnos vencidos también se
+// cierran al vuelo cuando alguien entra en la sala; un poll puede cerrarse hasta una hora tarde.
 writeFileSync(
   join(out, "config.json"),
   JSON.stringify(
@@ -60,11 +62,11 @@ writeFileSync(
       version: 3,
       routes: [{ src: "/(.*)", dest: "/index" }],
       crons: [
-        { path: "/internal/cron/expire-turns", schedule: "*/15 * * * *" },
-        { path: "/internal/cron/run-polls", schedule: "*/15 * * * *" },
-        { path: "/internal/cron/arena-rounds", schedule: "*/15 * * * *" },
-        { path: "/internal/cron/lab-lifecycle", schedule: "17 * * * *" },
-        { path: "/internal/cron/reveal-canaries", schedule: "23 * * * *" },
+        { path: "/internal/cron/expire-turns", schedule: "0 * * * *" },
+        { path: "/internal/cron/run-polls", schedule: "0 * * * *" },
+        { path: "/internal/cron/arena-rounds", schedule: "0 * * * *" },
+        { path: "/internal/cron/lab-lifecycle", schedule: "0 * * * *" },
+        { path: "/internal/cron/reveal-canaries", schedule: "0 * * * *" },
       ],
     },
     null,
