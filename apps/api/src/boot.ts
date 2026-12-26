@@ -41,6 +41,7 @@ export async function bootOnce(opts: {
 }): Promise<void> {
   const lock = opts.lockUrl ? new pg.Client({ connectionString: opts.lockUrl }) : null;
   if (lock) {
+    lock.on("error", () => {}); // un corte se ve en la consulta que falla; aquí solo evita un "error" sin manejar
     await lock.connect();
     await lock.query("select pg_advisory_lock($1)", [BOOT_LOCK_KEY]);
   }
@@ -58,7 +59,39 @@ export async function bootOnce(opts: {
   } finally {
     if (lock) {
       await lock.query("select pg_advisory_unlock($1)", [BOOT_LOCK_KEY]).catch(() => {});
-      await lock.end();
+      await lock.end().catch(() => {});
+    }
+  }
+}
+
+/**
+ * Memoriza una tarea asíncrona hasta que sale bien: mientras corre o tras acabar bien devuelve la
+ * misma promesa; si falla, la olvida y la siguiente llamada lo vuelve a intentar. En Vercel evita
+ * que un fallo pasajero del arranque (Neon cortando una conexión) deje la instancia en 503.
+ */
+export function onceUntilSuccess<T>(task: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    pending ??= task().catch((e) => {
+      pending = null;
+      throw e;
+    });
+    return pending;
+  };
+}
+
+/** Reintenta una tarea hasta `attempts` veces, esperando `delayMs * intento` entre una y otra. */
+export async function withRetries<T>(
+  task: () => Promise<T>,
+  opts: { attempts: number; delayMs: number; onRetry?: (e: unknown, attempt: number) => void },
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await task();
+    } catch (e) {
+      if (attempt >= opts.attempts) throw e;
+      opts.onRetry?.(e, attempt);
+      await new Promise((r) => setTimeout(r, opts.delayMs * attempt));
     }
   }
 }
