@@ -12,7 +12,7 @@ afterAll(async () => {
   await database.close();
 });
 
-it("migra siempre y hace las tareas de arranque una sola vez por versión", async () => {
+it("migra y hace las tareas de arranque una sola vez por versión", async () => {
   const logs: string[] = [];
   await bootOnce({ database, version: "v1", log: (m) => logs.push(m) });
   const labs = await database.db.select().from(schema.labs);
