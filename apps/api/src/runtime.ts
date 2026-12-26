@@ -59,5 +59,5 @@ export function createApi(
     // ADR-0057: el runner de pruebas Lean en GitHub Actions se autentica con su token OIDC.
     ...(config.formalRunner ? { formalRunner: githubRunnerVerifier(config.formalRunner) } : {}),
   });
-  return { ...built, signingKey };
+  return { ...built, signingKey, database };
 }

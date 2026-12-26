@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDatabase } from "@reagentlab/db";
-import { bootOnce } from "./boot.js";
+import { bootOnce, onceUntilSuccess, withRetries } from "./boot.js";
 import { loadConfig } from "./config.js";
 import { createApi } from "./runtime.js";
 
@@ -16,7 +16,10 @@ import { createApi } from "./runtime.js";
  */
 const here = dirname(fileURLToPath(import.meta.url));
 
-const ready = (async () => {
+type Api = ReturnType<typeof createApi>;
+
+/** La base y Fastify se montan una vez por instancia (si falla, se reintenta en la siguiente petición). */
+const openApi = onceUntilSuccess(async (): Promise<Api> => {
   const config = loadConfig();
   if (!config.databaseUrl.startsWith("postgres")) throw new Error("DATABASE_URL debe ser una URL de Postgres en Vercel.");
   const cronSecret = process.env.CRON_SECRET ?? "";
@@ -26,27 +29,37 @@ const ready = (async () => {
     // Conexiones cortas: la base (Neon) solo se duerme cuando nadie la tiene abierta.
     pool: { max: 5, idleTimeoutMillis: 5_000 },
   });
-  const api = createApi(config, database, { cronSecret, sseMaxSeconds: 240 });
-  await bootOnce({
-    database,
-    lockUrl: process.env.DATABASE_URL_UNPOOLED || config.databaseUrl,
-    version: process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || "local",
-    signingKey: api.signingKey,
-    log: (m) => console.log(m),
-  });
+  return createApi(config, database, { cronSecret, sseMaxSeconds: 240 });
+});
+
+/**
+ * Arranque una vez por instancia. Neon puede cortar una conexión al despertar (ECONNRESET), así
+ * que se reintenta dentro de la misma petición, y si aun así falla, la siguiente petición vuelve a
+ * empezar: antes la promesa se quedaba rechazada y la instancia respondía 503 hasta reciclarse.
+ */
+const getApp = onceUntilSuccess(async () => {
+  const api = await openApi();
+  const config = loadConfig();
+  await withRetries(
+    () =>
+      bootOnce({
+        database: api.database,
+        lockUrl: process.env.DATABASE_URL_UNPOOLED || config.databaseUrl,
+        version: process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || "local",
+        signingKey: api.signingKey,
+        log: (m) => console.log(m),
+      }),
+    { attempts: 3, delayMs: 500, onRetry: (e, n) => console.warn(`Arranque de la API fallido (intento ${n}), reintento`, e) },
+  );
   await api.app.ready();
   return api.app;
-})();
-// Si el arranque falla, que la siguiente instancia lo reintente en vez de quedarse rota.
-ready.catch((e) => {
-  console.error("Arranque de la API fallido", e);
-  process.exitCode = 1;
 });
+getApp().catch((e) => console.error("Arranque de la API fallido", e));
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   let app;
   try {
-    app = await ready;
+    app = await getApp();
   } catch {
     res.statusCode = 503;
     res.setHeader("content-type", "application/json");

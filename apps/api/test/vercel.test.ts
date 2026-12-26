@@ -1,7 +1,7 @@
 import { openDatabase, schema } from "@reagentlab/db";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { bootOnce } from "../src/boot.js";
+import { bootOnce, onceUntilSuccess, withRetries } from "../src/boot.js";
 
 // ADR-0049: lo que cambia cuando la API corre como función de Vercel.
 let database: Awaited<ReturnType<typeof openDatabase>>;
@@ -12,7 +12,7 @@ afterAll(async () => {
   await database.close();
 });
 
-it("migra siempre y hace las tareas de arranque una sola vez por versión", async () => {
+it("migra y hace las tareas de arranque una sola vez por versión", async () => {
   const logs: string[] = [];
   await bootOnce({ database, version: "v1", log: (m) => logs.push(m) });
   const labs = await database.db.select().from(schema.labs);
@@ -57,4 +57,30 @@ it("el stream SSE se cierra solo a los sseMaxSeconds y pide reconectar", async (
   expect(r.body.startsWith("retry: 3000\n\n")).toBe(true);
   expect(Date.now() - started).toBeLessThan(5_000);
   await app.close();
+});
+
+it("un arranque fallido no se queda pegado: la siguiente llamada lo reintenta", async () => {
+  let calls = 0;
+  const get = onceUntilSuccess(async () => {
+    calls++;
+    if (calls === 1) throw new Error("read ECONNRESET");
+    return "ok";
+  });
+  await expect(get()).rejects.toThrow("ECONNRESET");
+  expect(await get()).toBe("ok");
+  expect(await get()).toBe("ok");
+  expect(calls).toBe(2);
+});
+
+it("withRetries reintenta un corte pasajero y se rinde tras los intentos", async () => {
+  let n = 0;
+  const value = await withRetries(
+    async () => {
+      if (++n < 3) throw new Error("read ECONNRESET");
+      return n;
+    },
+    { attempts: 3, delayMs: 1 },
+  );
+  expect(value).toBe(3);
+  await expect(withRetries(async () => Promise.reject(new Error("down")), { attempts: 2, delayMs: 1 })).rejects.toThrow("down");
 });

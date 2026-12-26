@@ -73,6 +73,9 @@ export async function openDatabase(url: string, opts: OpenDatabaseOptions = {}):
     };
   }
   const pool = new pg.Pool({ connectionString: url, ...opts.pool });
+  // Una conexión inactiva que el servidor corta (Neon al dormirse: ECONNRESET) emite "error" en el
+  // pool; sin este manejador tumbaría el proceso. El pool la descarta y abre otra al pedirla.
+  pool.on("error", (e) => console.warn("Conexión de Postgres inactiva cerrada:", e.message));
   const db = drizzlePg(pool, { schema });
   const listeners = new Set<pg.Client>();
   return {
