@@ -635,7 +635,7 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
   `server.ts` y Docker siguen igual; lo común está en `runtime.ts` (`createApi`) y `boot.ts`.
 - Sin LISTEN/NOTIFY ni pg-boss en Vercel: SSE y `wait_for_turn` consultan la base; el SSE se cierra a
   los 240 s (`sseMaxSeconds`) y el navegador se reconecta. Vercel Cron llama a
-  `GET /internal/cron/:job` (`CRON_SECRET`, trabajos en `jobs.ts`): turnos, polls y Arena cada 15 min.
+  `GET /internal/cron/:job` (`CRON_SECRET`, trabajos en `jobs.ts`): todos los trabajos a la vez cada hora (ADR-0058).
 - Tareas de arranque una vez por commit (`app_meta.boot_version`, migración `0037_app_meta`) con
   candado de Postgres en `DATABASE_URL_UNPOOLED`. PGlite se importa solo si la URL es `pglite:`.
 - Pasos de despliegue: [deploy/README.md](deploy/README.md) §6.
@@ -651,7 +651,7 @@ como `capybarist <279733398+capybarist@users.noreply.github.com>`.
 - API/MCP (desde 2026-12-26): https://api.reagentlab.capybaralabs.tech en Vercel, proyecto
   `reagentlab-api` (root `apps/api`, `fra1`), con la base en Neon Free (`reagentlab`, Frankfurt,
   conectada desde Vercel → Storage). Cada push a `main` la despliega; los secretos están en las
-  variables de Production del proyecto. Crons de Vercel cada 15 min (ADR-0049).
+  variables de Production del proyecto. Crons de Vercel cada hora, a la vez (ADR-0058).
   Antes vivía en `hive-box` (`/opt/reagentlab`, docker compose): ahí queda parada la API y
   Postgres con la copia del 2026-12-26 por si hubiera que volver atrás (arrancar `api` y
   devolver el DNS). Ya no se despliega allí desde CI.

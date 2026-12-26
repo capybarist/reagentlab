@@ -1,6 +1,6 @@
 # ADR-0049: La API en Vercel Functions y la base en Neon
 
-- **Estado:** Aceptada (Enrique, 2026-11-30: "lo movería a Vercel + Neon"; base en Neon gratis)
+- **Estado:** Aceptada; la frecuencia de los crons la sustituye [ADR-0058](0058-crons-cada-hora-en-neon-gratis.md) (Enrique, 2026-11-30: "lo movería a Vercel + Neon"; base en Neon gratis)
 - **Fecha:** 2026-11-30
 - **Sustituye en parte:** [ADR-0013](0013-hosting.md) (la API y Postgres dejan el servidor de Hetzner;
   la web ya estaba en Vercel)
