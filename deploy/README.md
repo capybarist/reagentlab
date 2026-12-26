@@ -1,8 +1,10 @@
 # Despliegue
 
-Según [ADR-0013](../docs/adr/0013-hosting.md): API y Postgres en el servidor Hetzner
-de hive (`178.105.140.134`), detrás del Caddy compartido de la máquina (`/opt/edge`,
-repo privado `capybara-infra`), y la web en Vercel. Coste extra: cero.
+**Desde 2026-12-26 la instancia pública corre en Vercel con la base en Neon: ver §6
+([ADR-0049](../docs/adr/0049-api-en-vercel-y-neon.md)).** Las secciones 2 y 3 describen la
+instalación con Docker en un servidor propio (como estuvo antes en el Hetzner de hive,
+[ADR-0013](../docs/adr/0013-hosting.md)); sigue valiendo para quien se lo instale, y en hive-box
+quedan parados la API y su Postgres como copia para volver atrás.
 De momento vive bajo el dominio de Capybara Labs (`capybaralabs.tech`, DNS en Hostinger);
 `reagentlab.dev` queda para cuando haga falta.
 
@@ -38,7 +40,7 @@ En Hostinger, zona `capybaralabs.tech`:
 Comprueba con `dig +short api.reagentlab.capybaralabs.tech` antes de recargar Caddy: Let's
 Encrypt necesita que el nombre ya apunte al servidor.
 
-## 2. API en Hetzner
+## 2. API en un servidor propio (Docker)
 
 ```bash
 git clone <repo> reagentlab && cd reagentlab

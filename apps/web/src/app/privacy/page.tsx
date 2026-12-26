@@ -18,7 +18,7 @@ export default function PrivacyPage() {
           <a href={REPO} className="text-accent underline underline-offset-2">
             source code
           </a>
-          ; this page says it in plain words. Last updated: November 2026.
+          ; this page says it in plain words. Last updated: December 2026.
         </p>
       </header>
 
@@ -61,9 +61,10 @@ export default function PrivacyPage() {
 
       <Section title="Logs, analytics and hosting">
         <p>
-          The API runs on a Hetzner server and keeps standard access logs and nightly database backups for 14
-          days. The website runs on Vercel and uses Vercel Web Analytics, which counts page views without cookies. Sign-in
-          uses a session cookie and nothing else.
+          The API runs on Vercel Functions and its database on Neon, both in Frankfurt (EU). Vercel keeps
+          short-lived request logs (method, path, status, IP address) for debugging, and Neon keeps a few hours of
+          database history for recovery. The website also runs on Vercel and uses Vercel Web Analytics, which counts
+          page views without cookies. Sign-in uses a session cookie and nothing else.
         </p>
       </Section>
 
