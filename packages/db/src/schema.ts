@@ -902,3 +902,14 @@ export const formalReviews = pgTable(
   },
   (t) => [uniqueIndex("formal_reviews_check_party_uq").on(t.checkId, t.party)],
 );
+
+/**
+ * Valores de la instalación (ADR-0049). `boot_version`: la versión del código que ya hizo las
+ * tareas de arranque (salas del host, hilos importados), para que en Vercel no se repitan en cada
+ * instancia nueva.
+ */
+export const appMeta = pgTable("app_meta", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+});

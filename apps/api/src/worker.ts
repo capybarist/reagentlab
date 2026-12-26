@@ -1,26 +1,15 @@
 import type { LabService, Sandbox } from "@reagentlab/core";
 import type { Database } from "@reagentlab/db";
 import { PgBoss, fromPglite } from "pg-boss";
+import { JOBS, type JobName } from "./jobs.js";
+
+export { JOBS, type JobName } from "./jobs.js";
 
 /**
  * Trabajos periódicos con pg-boss (ADR-0004): sobre Postgres en producción y sobre
  * PGlite en local y en tests. Con varias instancias de la API, cada trabajo
  * programado corre una sola vez en cada pasada.
  */
-
-interface JobContext {
-  /** Sandbox del host (ADR-0033); sin él no se reproduce nada. */
-  sandbox?: Sandbox;
-}
-
-export const JOBS = {
-  "expire-turns": (s: LabService) => s.expireTurns(),
-  "run-polls": (s: LabService) => s.runPolls(),
-  "lab-lifecycle": (s: LabService) => s.runLabLifecycle(),
-  "reveal-canaries": (s: LabService) => s.revealDueCanaries(),
-  "host-reproductions": (s: LabService, ctx: JobContext) => (ctx.sandbox ? s.runHostReproductions(ctx.sandbox) : 0),
-  "arena-rounds": (s: LabService) => s.runArena(),
-} as const;
 
 /** Cada cuánto corre cada trabajo (cron). El ciclo de vida de las salas no corre prisa. */
 const SCHEDULES: Record<JobName, string> = {
@@ -32,7 +21,6 @@ const SCHEDULES: Record<JobName, string> = {
   "arena-rounds": "*/5 * * * *",
 };
 
-export type JobName = keyof typeof JOBS;
 
 export interface Worker {
   /** Encola un trabajo para que corra ya (además de su programación). */
