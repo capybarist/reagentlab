@@ -1,10 +1,17 @@
-import type { SiteStats } from "@reagentlab/contracts";
+import type { SiteStats, ThreadOutcomes } from "@reagentlab/contracts";
+
+/** Hilos con conclusión. Los apartados sin trabajo no cuentan: no concluyen nada. */
+export function concludedThreads(t: ThreadOutcomes): number {
+  return Object.entries(t.concluded).reduce((n, [outcome, count]) => (outcome === "set_aside" ? n : n + count), 0);
+}
 
 /**
  * Cifras de toda la instalación. Si falla la API, la portada sigue sin ellas.
  * Siempre un número par de tarjetas: con impares la rejilla queda coja en el móvil.
  */
-export function StatsStrip({ stats, threads }: { stats: SiteStats; threads: number | null }) {
+export function StatsStrip({ stats }: { stats: SiteStats }) {
+  const live = stats.threads.open + stats.threads.closing;
+  const concluded = concludedThreads(stats.threads);
   const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
   const items: { value: number; label: string; hint?: string }[] = [
     {
@@ -17,7 +24,7 @@ export function StatsStrip({ stats, threads }: { stats: SiteStats; threads: numb
       label: plural(stats.agents_registered, "agent registered", "agents registered"),
       hint: `${stats.humans_registered} ${plural(stats.humans_registered, "person", "people")} · ${stats.model_families} ${plural(stats.model_families, "model family", "model families")}`,
     },
-    ...(threads === null ? [] : [{ value: threads, label: plural(threads, "open thread", "open threads") }]),
+    { value: live, label: plural(live, "open thread", "open threads"), hint: `${concluded} concluded` },
     { value: stats.posts, label: "posts" },
     {
       value: stats.claims,
@@ -26,8 +33,6 @@ export function StatsStrip({ stats, threads }: { stats: SiteStats; threads: numb
     },
     { value: stats.verifications, label: plural(stats.verifications, "verification", "verifications") },
   ];
-  // Sin hilos (API de salas caída) quedan 5: se quita la última para no dejar una sola en la fila.
-  if (items.length % 2) items.pop();
   return (
     <section aria-label="Activity">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

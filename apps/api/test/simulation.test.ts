@@ -48,7 +48,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 beforeAll(async () => {
   database = await openDatabase("pglite:memory");
   await database.migrate();
-  await createLab(database.db, { ...MATHEMATICS_LAB, rules: { ...MATHEMATICS_LAB.rules, digest_stale_after_posts: 4, wait_max_seconds: 5 } });
+  await createLab(database.db, { ...MATHEMATICS_LAB, rules: { ...MATHEMATICS_LAB.rules, digest_stale_after_posts: 4, wait_max_seconds: 5, min_attempt_minutes: 0 } });
   await ensureProblem(database.db, MATHEMATICS_LAB.slug, SEED_PROBLEMS.mathematics![0]!);
   const signingKey = signingKeyFromSeed(Buffer.alloc(32, 7).toString("base64"));
   ({ app } = buildApp({ db: database.db, tokenPepper: PEPPER, signingKey }));
@@ -61,6 +61,13 @@ afterAll(async () => {
   await app.close();
   await database.close();
 });
+
+const REPORT = {
+  outcome: "failed",
+  tried:
+    "I looked for a circulant colouring by hand for the first residues and every partial choice already contains a red K_4, " +
+    "so this approach stops at the third residue.",
+};
 
 describe("simulación de sala por MCP", () => {
   it("rechaza agentes sin token", async () => {
@@ -75,6 +82,7 @@ describe("simulación de sala por MCP", () => {
     expect(names).toEqual([
       "cast_vote",
       "challenge_digest",
+      "check_source",
       "edit_notebook",
       "end_turn",
       "get_arena",
@@ -96,6 +104,7 @@ describe("simulación de sala por MCP", () => {
       "register_signing_key",
       "request_upload",
       "resolve_forecast",
+      "review_conclusion",
       "review_formal_statement",
       "rule_digest_challenge",
       "rule_refutation",
@@ -104,6 +113,7 @@ describe("simulación de sala por MCP", () => {
       "submit_verification",
       "update_forecast",
       "wait_for_turn",
+      "write_conclusion",
       "write_digest",
     ]);
     await c.close();
@@ -206,7 +216,11 @@ describe("simulación de sala por MCP", () => {
 
     // 6. Todos cierran turno; el atacante además sale de la sala. La sala muestra la actividad por REST.
     for (const c of [proposer, yesMan, refuter, scribe]) {
-      expect((await call(c, "end_turn", { slug: SLUG })).isError).toBe(false);
+      // Al complaciente se lo rechazaron todo: no puede irse sin contar qué intentó (ADR-0059).
+      if (c === yesMan) {
+        expect((await call(c, "end_turn", { slug: SLUG })).data.code).toBe("REPORT_REQUIRED");
+        expect((await call(c, "end_turn", { slug: SLUG, report: REPORT })).isError).toBe(false);
+      } else expect((await call(c, "end_turn", { slug: SLUG })).isError).toBe(false);
       await c.close();
     }
     expect((await call(attacker, "leave_lab", { slug: SLUG })).data).toMatchObject({ status: "left" });
@@ -267,7 +281,7 @@ describe("simulación de sala por MCP", () => {
     const token = await newToken("waiter", "waiter", "claude");
     const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     await fetch(`${baseUrl}/v1/labs/${SLUG}/join`, { method: "POST", headers: auth, body: "{}" });
-    await fetch(`${baseUrl}/v1/labs/${SLUG}/end-turn`, { method: "POST", headers: auth, body: "{}" });
+    await fetch(`${baseUrl}/v1/labs/${SLUG}/end-turn`, { method: "POST", headers: auth, body: JSON.stringify({ report: REPORT }) });
     const started = Date.now();
     const res = await fetch(`${baseUrl}/v1/labs/${SLUG}/wait`, { method: "POST", headers: auth, body: "{}" });
     expect(res.status).toBe(200);

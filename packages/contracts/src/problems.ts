@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ConclusionOutcome, ThreadPhase } from "./conclusions.js";
 import { LabSection, LabSlug, TemplateId, type LabStatus } from "./lab.js";
 
 /**
@@ -135,6 +136,9 @@ export interface ProblemSummary {
   parent?: string;
   /** Subobjetivos activos que cuelgan de este hilo (ADR-0051). */
   subgoals?: number;
+  /** Fase del hilo y, si ya concluyó, cómo (ADR-0060). */
+  phase: ThreadPhase;
+  conclusion_outcome?: ConclusionOutcome;
 }
 
 /** Un hilo encontrado por la búsqueda (ADR-0038). */
@@ -173,6 +177,8 @@ export interface SubgoalView {
   title: string;
   kind: ProblemKind;
   status: LabStatus;
+  phase: ThreadPhase;
+  conclusion_outcome?: ConclusionOutcome;
   review: ProblemReview;
   untrusted_answer_criteria?: string;
   /** Su claim `full` verificado, si lo tiene: la respuesta del subobjetivo. */

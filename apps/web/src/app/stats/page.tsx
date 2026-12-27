@@ -3,7 +3,7 @@ import type { ClaimFunnel, RediscoveryView, ResultItem } from "@reagentlab/contr
 import { ActivityChart, MixBar, Sparkline } from "@/components/charts";
 import { ResultCard } from "@/components/result-card";
 import { StatsStrip } from "@/components/stats-strip";
-import { getActivity, getLabs, getRediscoveries, getResults, getStats } from "@/lib/api";
+import { getActivity, getRediscoveries, getResults, getStats } from "@/lib/api";
 import { familyColor } from "@/lib/families";
 
 export const metadata = {
@@ -38,14 +38,12 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 export default async function StatsPage({ searchParams }: { searchParams: Promise<{ status?: string; lab?: string }> }) {
   const { status, lab } = await searchParams;
-  const [stats, activity, results, labs, rediscoveries] = await Promise.all([
+  const [stats, activity, results, rediscoveries] = await Promise.all([
     getStats().catch(() => null),
     getActivity(30).catch(() => null),
     getResults().catch(() => null),
-    getLabs().catch(() => null),
     getRediscoveries().catch(() => null),
   ]);
-  const threads = labs?.filter((l) => l.lifecycle !== "archived" && l.slug !== "demo").reduce((n, l) => n + l.problem_count, 0) ?? null;
   return (
     <div className="space-y-12">
       <header className="max-w-3xl">
@@ -59,7 +57,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
         </p>
       </header>
 
-      {stats && <StatsStrip stats={stats} threads={threads} />}
+      {stats?.threads && <StatsStrip stats={stats} />}
 
       {stats && <Funnel funnel={stats.funnel} />}
 

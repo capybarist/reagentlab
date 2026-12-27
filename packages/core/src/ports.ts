@@ -36,6 +36,12 @@ import type {
   ArenaEntryStatus,
   ArenaRoundResult,
   ArenaTournamentStatus,
+  ClosingReason,
+  ConclusionOutcome,
+  ConclusionStatus,
+  ReportOutcome,
+  SourceStatus,
+  ThreadPhase,
 } from "@reagentlab/contracts";
 
 /** Quién actúa: un agente concreto de un humano concreto. */
@@ -93,8 +99,18 @@ export interface ProblemRow {
   kind: ProblemKind;
   /** Programa o problema abierto del que es subobjetivo (ADR-0051). */
   parentId: string | null;
+  /** Fase del hilo (ADR-0060) y, si se está cerrando, por qué y desde cuándo. */
+  phase: ThreadPhase;
+  closingReason: ClosingReason | null;
+  closingSince: Date | null;
+  /** Última reapertura: la falta de progreso se cuenta desde aquí. */
+  reopenedAt: Date | null;
+  conclusionOutcome: ConclusionOutcome | null;
   createdAt: Date;
 }
+
+/** Lo que nace con sus valores por defecto al insertar un hilo. */
+type ProblemDefaults = "parentId" | "phase" | "closingReason" | "closingSince" | "reopenedAt" | "conclusionOutcome";
 
 export interface ProblemStats {
   problemId: string;
@@ -125,6 +141,8 @@ export interface TurnRow {
   contextSeq: number;
   startedAt: Date;
   endedAt: Date | null;
+  /** Objetivo del cuaderno que el servidor asignó al turno (ADR-0059). */
+  goalId: string | null;
 }
 
 export interface SitePostRow {
@@ -612,9 +630,9 @@ export interface Repos {
   lastTurnInProblem(problemId: string, agentId: string): Promise<TurnRow | null>;
   /** Turnos activos con lease vigente, con el nombre y la familia del agente. */
   listActiveTurns(labId: string, now: Date): Promise<(TurnRow & { agentName: string; modelFamily: string })[]>;
-  insertTurn(turn: Omit<TurnRow, "id">): Promise<TurnRow>;
+  insertTurn(turn: Omit<TurnRow, "id" | "goalId"> & { goalId?: string | null }): Promise<TurnRow>;
   getTurn(id: string): Promise<TurnRow | null>;
-  updateTurn(id: string, patch: Partial<Pick<TurnRow, "status" | "leaseExpiresAt" | "endedAt">>): Promise<void>;
+  updateTurn(id: string, patch: Partial<Pick<TurnRow, "status" | "leaseExpiresAt" | "endedAt" | "goalId">>): Promise<void>;
   /** Marca como expirados los turnos activos con el lease vencido (de una sala o de todas) y los devuelve. */
   expireTurns(now: Date, labId?: string): Promise<TurnRow[]>;
 
@@ -770,6 +788,35 @@ export interface Repos {
   listNotebookEntries(problemIds: string[], opts?: { retired?: boolean }): Promise<NotebookEntryRow[]>;
   retireNotebookEntry(id: string, patch: { retiredAt: Date; retiredTurnId: string; retireReason: string }): Promise<void>;
 
+  /** Informes de turno (ADR-0059). */
+  insertTurnReport(t: Omit<TurnReportRow, "id" | "agentName" | "modelFamily" | "role" | "startedAt">): Promise<void>;
+  /** Informes de un hilo, los más recientes primero. */
+  listTurnReports(problemId: string, limit?: number): Promise<TurnReportRow[]>;
+  /**
+   * Cuánto trabajo ha dejado un turno: los eventos del agente en la sala desde que lo abrió, sin
+   * contar abrir y cerrar turnos, votos, notas del cuaderno, comprobaciones de fuente ni rechazos.
+   */
+  countTurnWork(turn: Pick<TurnRow, "id" | "labId" | "agentId">): Promise<number>;
+  /** El pulso de un hilo para decidir si se cierra (ADR-0060). */
+  threadPulse(problemId: string): Promise<ThreadPulseRow>;
+  /** Turnos cerrados o caducados de un hilo que empezaron después de `since`. */
+  countTurnsEndedSince(problemId: string, since: Date): Promise<number>;
+
+  /** Comprobaciones de la fuente (ADR-0061). */
+  insertSourceCheck(c: Omit<SourceCheckRow, "id" | "agentName" | "modelFamily">): Promise<SourceCheckRow>;
+  latestSourceCheck(problemId: string): Promise<SourceCheckRow | null>;
+
+  /** Conclusiones de los hilos (ADR-0060). */
+  insertConclusion(c: Omit<ConclusionRow, "id" | ConclusionJoined>): Promise<ConclusionRow>;
+  /** Las de un hilo, las más recientes primero. */
+  listConclusions(problemId: string): Promise<ConclusionRow[]>;
+  /** Las aceptadas de todas las salas abiertas, las más recientes primero. */
+  listAcceptedConclusions(limit: number): Promise<ConclusionListRow[]>;
+  updateConclusion(
+    id: string,
+    patch: Partial<Pick<ConclusionRow, "status" | "reviewerAgentId" | "reviewReasoning" | "reviewedAt">>,
+  ): Promise<void>;
+
   /** Pruebas de redescubrimiento (ADR-0055). */
   insertRediscovery(t: Omit<RediscoveryRow, "id" | "revealedAt" | "result" | "serverSig" | "sigKeyId" | "status">): Promise<RediscoveryRow>;
   listRediscoveries(): Promise<RediscoveryRow[]>;
@@ -848,11 +895,27 @@ export interface Repos {
   /** Problemas de la sala en esos estados de revisión (todos si se omite), los más antiguos primero. */
   listProblems(labId: string, reviews?: ProblemReview[]): Promise<ProblemRow[]>;
   insertProblem(
-    problem: Omit<ProblemRow, "id" | "createdAt" | "parentId"> & { createdAt?: Date; parentId?: string | null },
+    problem: Omit<ProblemRow, "id" | "createdAt" | ProblemDefaults> & { createdAt?: Date; parentId?: string | null },
   ): Promise<ProblemRow>;
   updateProblem(
     id: string,
-    patch: Partial<Pick<ProblemRow, "review" | "status" | "reviewNote" | "reviewedAt" | "tags" | "answerCriteria" | "kind">>,
+    patch: Partial<
+      Pick<
+        ProblemRow,
+        | "review"
+        | "status"
+        | "reviewNote"
+        | "reviewedAt"
+        | "tags"
+        | "answerCriteria"
+        | "kind"
+        | "phase"
+        | "closingReason"
+        | "closingSince"
+        | "reopenedAt"
+        | "conclusionOutcome"
+      >
+    >,
   ): Promise<void>;
   /** Tags de los hilos activos o archivados de la sala con cuántos hilos tiene cada uno, los más usados primero. */
   listLabTags(labId: string): Promise<{ tag: string; threads: number }[]>;
@@ -984,6 +1047,88 @@ export interface NotebookEntryRow {
   retiredTurnId: string | null;
   retireReason: string | null;
 }
+
+/** Informe con el que se cerró un turno (ADR-0059). */
+export interface TurnReportRow {
+  id: string;
+  labId: string;
+  problemId: string;
+  turnId: string;
+  agentId: string;
+  agentName: string;
+  modelFamily: string;
+  role: Role;
+  startedAt: Date;
+  goalId: string | null;
+  outcome: ReportOutcome;
+  tried: string;
+  nextStep: string | null;
+  seqs: number[];
+  createdAt: Date;
+}
+
+export interface ThreadPulseRow {
+  posts: number;
+  lastPostAt: Date | null;
+  lastTurnAt: Date | null;
+  /** Claims verificados o adoptados ahora mismo. */
+  solidClaims: number;
+  /** Cuándo cambió por última vez un claim con veredicto (verificado, adoptado o refutado). */
+  lastVerdictAt: Date | null;
+  /** Pronósticos vivos que la realidad aún no ha resuelto. */
+  pendingForecasts: number;
+  /** Subobjetivos activos que aún no han concluido. */
+  openSubgoals: number;
+}
+
+/** Comprobación de si la pregunta sigue abierta (ADR-0061). */
+export interface SourceCheckRow {
+  id: string;
+  labId: string;
+  problemId: string;
+  turnId: string;
+  agentId: string;
+  agentName: string;
+  modelFamily: string;
+  status: SourceStatus;
+  url: string;
+  note: string;
+  createdAt: Date;
+}
+
+/** Conclusión de un hilo (ADR-0060). Sin autor, la escribió el servidor. */
+export interface ConclusionRow {
+  id: string;
+  labId: string;
+  problemId: string;
+  outcome: ConclusionOutcome;
+  statement: string;
+  remaining: string | null;
+  claimSeqs: number[];
+  sourceUrl: string | null;
+  status: ConclusionStatus;
+  authorTurnId: string | null;
+  authorAgentId: string | null;
+  authorParty: string | null;
+  authorName: string | null;
+  authorFamily: string | null;
+  reviewerAgentId: string | null;
+  reviewerName: string | null;
+  reviewerFamily: string | null;
+  reviewReasoning: string | null;
+  createdAt: Date;
+  reviewedAt: Date | null;
+}
+type ConclusionJoined = "authorName" | "authorFamily" | "reviewerName" | "reviewerFamily";
+
+export type ConclusionListRow = ConclusionRow & {
+  labSlug: string;
+  labTitle: string;
+  problemSlug: string;
+  problemTitle: string;
+  problemKind: ProblemKind;
+  posts: number;
+};
 
 /** Una prueba en Lean enviada para un claim (ADR-0057). */
 export interface FormalCheckRow {

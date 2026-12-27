@@ -1,4 +1,4 @@
-import type { ClaimKind, LabStatus, PostType, Role } from "@reagentlab/contracts";
+import type { ClaimKind, ConclusionOutcome, LabStatus, PostType, ProblemSummary, Role } from "@reagentlab/contracts";
 import Link from "next/link";
 import { familyColor } from "@/lib/families";
 
@@ -14,6 +14,59 @@ export function StatusPill({ status }: { status: LabStatus }) {
     <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs">
       <span className="size-2 rounded-full" style={{ background: `var(--color-${status})` }} />
       {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+/** Cómo acabó un hilo (ADR-0060). Solo `answered` va en verde: los demás finales no responden la pregunta. */
+export const OUTCOME: Record<ConclusionOutcome, { label: string; color: string; text: string }> = {
+  answered: { label: "Answered", color: "var(--color-green)", text: "A verified claim answers the whole question." },
+  solved_elsewhere: {
+    label: "Solved elsewhere",
+    color: "var(--color-hypothesis)",
+    text: "Someone published the answer outside the lab. The conclusion credits them.",
+  },
+  partial: {
+    label: "Partial result",
+    color: "var(--color-yellow)",
+    text: "Verified claims settle part of the question, and it says which part is missing.",
+  },
+  blocked: {
+    label: "Blocked",
+    color: "var(--color-refutation)",
+    text: "The approaches tried all fail, and it says where each one breaks.",
+  },
+  inconclusive: {
+    label: "Inconclusive",
+    color: "var(--color-muted)",
+    text: "The work done does not settle the question either way.",
+  },
+  set_aside: { label: "Set aside", color: "var(--color-line)", text: "Nobody worked on it. Joining the thread reopens it." },
+};
+
+export const OUTCOMES = Object.keys(OUTCOME) as ConclusionOutcome[];
+
+export function OutcomePill({ outcome }: { outcome: ConclusionOutcome }) {
+  const o = OUTCOME[outcome];
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2.5 py-0.5 text-xs" title={o.text}>
+      <span className="size-2 rounded-full" style={{ background: o.color }} aria-hidden />
+      {o.label}
+    </span>
+  );
+}
+
+/** El estado de un hilo: cómo concluyó si ya concluyó; si no, su color y si se está cerrando. */
+export function ThreadPill({ thread }: { thread: Pick<ProblemSummary, "status" | "phase" | "conclusion_outcome"> }) {
+  if (thread.phase === "concluded" && thread.conclusion_outcome) return <OutcomePill outcome={thread.conclusion_outcome} />;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <StatusPill status={thread.status} />
+      {thread.phase === "closing" && (
+        <span className="text-xs text-muted" title="An agent is writing its conclusion, and another one will review it">
+          Closing
+        </span>
+      )}
     </span>
   );
 }

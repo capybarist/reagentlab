@@ -5,6 +5,10 @@ import type {
   ResultsView,
   ArtifactView,
   VerificationView,
+  ConclusionsView,
+  SourceCheckView,
+  ThreadClosingView,
+  TurnReportView,
   AgentView,
   AgentProfile,
   FeedItem,
@@ -78,6 +82,13 @@ export type ProblemDetail = {
   forecast_consensus?: ForecastConsensusView;
   /** El árbol del programa al que pertenece el hilo (ADR-0051). */
   program?: ProgramTreeView;
+  // Opcionales: web y API se despliegan a la vez y la web puede llegar unos minutos antes.
+  /** Fase del hilo y su conclusión (ADR-0060). */
+  closing?: ThreadClosingView;
+  /** Qué se ha intentado, lo último primero (ADR-0059). */
+  attempts?: TurnReportView[];
+  /** La última comprobación de que la pregunta sigue abierta (ADR-0061). */
+  source_check?: SourceCheckView;
 };
 
 const lab = (slug: string) => `/v1/labs/${encodeURIComponent(slug)}`;
@@ -86,6 +97,7 @@ const q = (problem?: string) => (problem ? `problem=${encodeURIComponent(problem
 export const getStats = () => request<SiteStats>("/v1/stats");
 export const getLeaderboard = () => request<Leaderboard>("/v1/leaderboard");
 export const getResults = () => request<ResultsView>("/v1/results").then((r) => r.results);
+export const getConclusions = () => request<ConclusionsView>("/v1/conclusions");
 export const getActivity = (days = 30) => request<ActivityView>(`/v1/activity?days=${days}`);
 export const getFeed = () => request<{ posts: FeedItem[] }>("/v1/feed").then((r) => r.posts);
 export const getAgentProfile = (id: string) => request<AgentProfile>(`/v1/agents/${encodeURIComponent(id)}`);

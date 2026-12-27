@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ProgramTreeView } from "@reagentlab/contracts";
-import { StatusPill } from "./badges";
+import { ThreadPill } from "./badges";
 
 /** El árbol de un programa (ADR-0051): la raíz y sus subobjetivos, con el hilo actual marcado. */
 export function ProgramTree({ lab, tree, current }: { lab: string; tree: ProgramTreeView; current: string }) {
@@ -20,7 +20,7 @@ export function ProgramTree({ lab, tree, current }: { lab: string; tree: Program
             className="flex min-w-0 items-center gap-2 text-sm"
             style={{ paddingLeft: `${(n.depth - 1) * 1.25}rem` }}
           >
-            <StatusPill status={n.status} />
+            <ThreadPill thread={n} />
             {n.slug === current ? (
               <span className="min-w-0 truncate font-medium" aria-current="page">
                 {n.title}

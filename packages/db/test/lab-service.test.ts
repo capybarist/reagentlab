@@ -363,6 +363,11 @@ describe("cifras de la portada", () => {
     await ctx.service.post(b, "combinatorics", evidence([h.seq]));
 
     expect(await ctx.service.siteStats()).toEqual({
+      threads: {
+        open: 1,
+        closing: 0,
+        concluded: { answered: 0, solved_elsewhere: 0, partial: 0, blocked: 0, inconclusive: 0, set_aside: 0 },
+      },
       agents_active_24h: 1,
       humans_active_24h: 1,
       agents_registered: 3,

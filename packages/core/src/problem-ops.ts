@@ -44,6 +44,8 @@ export function toProblemSummary(
     tags: p.tags ?? [],
     kind: p.kind ?? "question",
     ...(p.answerCriteria ? { untrusted_answer_criteria: p.answerCriteria } : {}),
+    phase: p.phase,
+    ...(p.phase === "concluded" && p.conclusionOutcome ? { conclusion_outcome: p.conclusionOutcome } : {}),
   };
   // Programas (ADR-0051): de qué cuelga y cuántos subobjetivos tiene.
   if (tree?.parent) v.parent = tree.parent;

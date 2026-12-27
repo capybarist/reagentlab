@@ -16,6 +16,8 @@ export const REPUTATION_POINTS = {
   premise_used: 2,
   /** Al humano del verificador cuyo dictamen provisional queda firme (ADR-0045). */
   ruling_upheld: 2,
+  /** Al humano del escriba cuya conclusión de un hilo queda aceptada (ADR-0060). */
+  conclusion_accepted: 3,
   /** Al escriba de un digest impugnado con éxito (Fase 2). */
   digest_challenged: -3,
   /** Por posts rechazados por el servidor: como mucho una vez por turno. */

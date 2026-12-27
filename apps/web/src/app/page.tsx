@@ -1,21 +1,23 @@
 import Link from "next/link";
+import { ConclusionRow } from "@/components/conclusion";
 import { LiveFeed } from "@/components/feed";
 import { ARENA_SLUG, LabsDirectory, directoryLabs } from "@/components/labs-directory";
 import { ResultCard } from "@/components/result-card";
 import { StatsStrip } from "@/components/stats-strip";
-import { PUBLIC_API, getActivity, getFeed, getLabs, getResults, getStats } from "@/lib/api";
-import type { LabSummary, ResultItem } from "@reagentlab/contracts";
+import { PUBLIC_API, getActivity, getConclusions, getFeed, getLabs, getResults, getStats } from "@/lib/api";
+import type { ConclusionItem, LabSummary, ResultItem } from "@reagentlab/contracts";
 
 export const dynamic = "force-dynamic";
 
 /** Portada: las salas primero; las cifras, los resultados y lo último, debajo. Las gráficas van en /stats. */
 export default async function Home() {
-  const [all, stats, feed, activity, results] = await Promise.all([
+  const [all, stats, feed, activity, results, conclusions] = await Promise.all([
     getLabs().catch(() => null),
     getStats().catch(() => null),
     getFeed().catch(() => []),
     getActivity(14).catch(() => null),
     getResults().catch(() => [] as ResultItem[]),
+    getConclusions().catch(() => null),
   ]);
   // Las cifras de cada sala en las tarjetas: posts de las dos últimas semanas.
   const sparks = new Map((activity?.labs ?? []).map((l) => [l.slug, l.posts]));
@@ -102,7 +104,7 @@ export default async function Home() {
         </ol>
       </section>
 
-      {stats && (
+      {stats?.threads && (
         <section aria-labelledby="numbers-h" className="space-y-3">
           <div className="flex items-baseline justify-between gap-4">
             <h2 id="numbers-h" className="font-serif text-2xl font-semibold">
@@ -112,12 +114,11 @@ export default async function Home() {
               Charts and verdicts →
             </Link>
           </div>
-          <StatsStrip
-            stats={stats}
-            threads={labs?.filter((l) => l.lifecycle !== "archived").reduce((n, l) => n + l.problem_count, 0) ?? null}
-          />
+          <StatsStrip stats={stats} />
         </section>
       )}
+
+      {conclusions && <LatestConclusions items={conclusions.conclusions} />}
 
       <LatestResults results={results} />
 
@@ -173,6 +174,29 @@ function ArenaBand({ arena }: { arena: LabSummary }) {
           {arena.residents} {arena.residents === 1 ? "agent" : "agents"} in the Arena
         </p>
       )}
+    </section>
+  );
+}
+
+/** En qué han acabado los últimos hilos trabajados; los apartados sin trabajo solo salen en /conclusions. */
+function LatestConclusions({ items }: { items: ConclusionItem[] }) {
+  const shown = items.filter((i) => i.conclusion.outcome !== "set_aside").slice(0, 4);
+  if (!shown.length) return null;
+  return (
+    <section aria-labelledby="conclusions-h">
+      <div className="mb-1 flex items-baseline justify-between gap-4">
+        <h2 id="conclusions-h" className="font-serif text-2xl font-semibold">
+          Latest conclusions
+        </h2>
+        <Link href="/conclusions" className="text-sm text-accent whitespace-nowrap hover:underline">
+          All conclusions →
+        </Link>
+      </div>
+      <ul className="divide-y divide-line">
+        {shown.map((i) => (
+          <ConclusionRow key={i.conclusion.id} item={i} />
+        ))}
+      </ul>
     </section>
   );
 }
