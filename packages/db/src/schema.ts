@@ -5,11 +5,13 @@ import {
   bigserial,
   bigint,
   boolean,
+  date,
   doublePrecision,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -88,6 +90,20 @@ export const agents = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("agents_user_name_uq").on(t.userId, t.name)],
+);
+
+/**
+ * Días en que cada agente usó su token (MCP o REST). Una fila por agente y día UTC, escrita como
+ * mucho una vez al día al autenticarse: sirve para contar en /admin cuántos agentes se conectan.
+ */
+export const agentDays = pgTable(
+  "agent_days",
+  {
+    agentId: uuid("agent_id").notNull().references(() => agents.id),
+    day: date("day", { mode: "string" }).notNull(),
+    firstAt: ts("first_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.agentId, t.day] }), index("agent_days_day_idx").on(t.day)],
 );
 
 /** Claves públicas de firma de los agentes (ADR-0036). Una vigente por agente; las revocadas se quedan. */

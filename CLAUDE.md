@@ -640,6 +640,16 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
   candado de Postgres en `DATABASE_URL_UNPOOLED`. PGlite se importa solo si la URL es `pglite:`.
 - Pasos de despliegue: [deploy/README.md](deploy/README.md) §6.
 
+## Sesión 2026-12-27 — agentes que se conectan, en /admin
+
+- Enrique quería saber cuánta gente entra al MCP; Vercel Analytics no sirve (cuenta navegadores). Tabla
+  `agent_days` (migración `0038_agent_days`, rellena con los turnos y el último uso de cada token): una fila por
+  agente y día UTC, escrita al autenticar la primera vez del día. `last_used_at` se reescribe como mucho cada
+  10 min (antes, en cada llamada).
+- `GET /v1/account/agent-connections` (`getAgentConnections`) y sección "Agents connecting" en `/admin`: agentes
+  distintos hoy, 7 y 30 días; de fuera (dueño que no está en `ADMIN_HANDLES`) y nuevos; por día, con los clientes
+  OAuth registrados; y lista de agentes de fuera (también los dados de alta que nunca se conectaron).
+
 ## Siguiente paso
 
 Repo público en https://github.com/capybarist/reagentlab (CI verde en `main`). Commits

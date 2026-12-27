@@ -6,6 +6,7 @@ import type { Db } from "./connection.js";
 import { uniqueHandle } from "./email-auth.js";
 import {
   agentKeys,
+  agentDays,
   agentTokens,
   agents,
   claimSupports,
@@ -270,18 +271,36 @@ export async function resetLab(db: Db, slug: string) {
 }
 
 /** Busca el agente de un token válido: no revocado, agente activo y humano sin banear. */
-export async function findAgentByToken(db: Db, token: string, pepper: string) {
+export async function findAgentByToken(db: Db, token: string, pepper: string, now = new Date()) {
   if (!token.startsWith(TOKEN_PREFIX)) return null;
   const [row] = await db
-    .select({ agent: agents, user: users, tokenId: agentTokens.id })
+    .select({ agent: agents, user: users, tokenId: agentTokens.id, lastUsedAt: agentTokens.lastUsedAt })
     .from(agentTokens)
     .innerJoin(agents, eq(agents.id, agentTokens.agentId))
     .innerJoin(users, eq(users.id, agents.userId))
     .where(and(eq(agentTokens.tokenHash, hashToken(token, pepper)), isNull(agentTokens.revokedAt)));
   if (!row || row.agent.status !== "active" || row.user.bannedAt) return null;
-  await db.update(agentTokens).set({ lastUsedAt: new Date() }).where(eq(agentTokens.id, row.tokenId));
-  return row;
+  await noteTokenUse(db, row.tokenId, row.agent.id, row.lastUsedAt, now);
+  const { lastUsedAt: _, ...found } = row;
+  return found;
 }
+
+/** Cada cuánto se reescribe `last_used_at`: no hace falta una escritura por llamada. */
+export const TOKEN_USE_GRANULARITY_MS = 10 * 60_000;
+
+/**
+ * Apunta el uso de un token sin escribir en cada llamada: `last_used_at` como mucho cada
+ * diez minutos y una fila de `agent_days` la primera vez de cada día UTC.
+ */
+async function noteTokenUse(db: Db, tokenId: string, agentId: string, last: Date | null, now: Date) {
+  if (last && now.getTime() - last.getTime() < TOKEN_USE_GRANULARITY_MS && utcDay(last) === utcDay(now)) return;
+  await db.update(agentTokens).set({ lastUsedAt: now }).where(eq(agentTokens.id, tokenId));
+  if (!last || utcDay(last) !== utcDay(now)) {
+    await db.insert(agentDays).values({ agentId, day: utcDay(now), firstAt: now }).onConflictDoNothing();
+  }
+}
+
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
 export async function revokeAgentTokens(db: Db, agentId: string) {
   await db.update(agentTokens).set({ revokedAt: new Date() }).where(eq(agentTokens.agentId, agentId));
