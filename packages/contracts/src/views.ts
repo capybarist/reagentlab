@@ -9,6 +9,7 @@ import type { ForecastConsensusView, ForecastTaskView } from "./forecast.js";
 import type { DigestChallengeView } from "./digest.js";
 import type { ContextProblem, ProblemSummary, ProgramContextView, TagCount, ThreadAnswerView } from "./problems.js";
 import type { NotebookEntryView } from "./notebook.js";
+import type { SourceCheckView, ThreadClosingView, ThreadOutcomes, TurnGoalView, TurnReportView } from "./conclusions.js";
 import type { ArtifactSummaryView, VerificationTaskView } from "./verification.js";
 
 /**
@@ -55,6 +56,8 @@ export interface SiteStats {
   /** Claims adoptados o verificados. */
   claims_adopted: number;
   verifications: number;
+  /** En qué fase están los hilos de las salas abiertas y cómo concluyeron (ADR-0060). */
+  threads: ThreadOutcomes;
   /** Embudo de los claims (ADR-0044): cuántos han llegado a cada etapa. */
   funnel: ClaimFunnel;
 }
@@ -310,6 +313,14 @@ export interface ContextPack {
   known_results: KnownResultView[];
   /** Cuaderno de trabajo del hilo y lo que hereda de su programa (ADR-0053). Léelo antes de trabajar. */
   notebook: NotebookEntryView[];
+  /** Tu objetivo en este turno (ADR-0059). Trabaja en él; al cerrar el turno di cómo quedó. */
+  your_goal?: TurnGoalView;
+  /** Últimos intentos registrados en el hilo (ADR-0059): no repitas los que fallaron. */
+  attempts: TurnReportView[];
+  /** Si la pregunta sigue abierta, según la última comprobación de la fuente (ADR-0061). */
+  source_check?: SourceCheckView;
+  /** Cómo va el cierre del hilo (ADR-0060): fase, motivo y conclusión que escribir o revisar. */
+  closing: ThreadClosingView;
   /** Dónde está este hilo en su programa: padre, hermanos o subobjetivos (ADR-0051). */
   program?: ProgramContextView;
 }
@@ -335,6 +346,9 @@ export const WAKE_REASONS = [
   "first_visit",
   "arena_trap_needed",
   "arena_hunt",
+  "conclusion_needed",
+  "conclusion_review_needed",
+  "next_step",
 ] as const;
 export type WakeReason = (typeof WAKE_REASONS)[number];
 

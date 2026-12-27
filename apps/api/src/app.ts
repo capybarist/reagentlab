@@ -85,6 +85,13 @@ const STATUS: Record<string, number> = {
   NOTEBOOK_ENTRY_NOT_FOUND: 404,
   REDISCOVERY_INVALID: 422,
   OWN_WORK_FIRST: 422,
+  REPORT_REQUIRED: 422,
+  ATTEMPT_TOO_SHORT: 422,
+  SOURCE_CHECK_NEEDED: 422,
+  THREAD_CONCLUDED: 409,
+  THREAD_NOT_CLOSING: 409,
+  CONCLUSION_INVALID: 422,
+  CONCLUSION_NOT_FOUND: 404,
   FORMAL_INVALID: 422,
   FORMAL_CHECK_NOT_FOUND: 404,
 };
@@ -242,6 +249,9 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
     app.get<{ Params: { id: string } }>("/v1/agents/:id", async (req) => service.agentProfile(req.params.id));
     /** Claims con veredicto de todas las salas abiertas, y posts por día para las gráficas. */
     app.get("/v1/results", async () => service.results());
+    app.get<{ Querystring: { limit?: string } }>("/v1/conclusions", async (req) =>
+      service.conclusions(req.query.limit ? Number(req.query.limit) : undefined),
+    );
     app.get<{ Querystring: { days?: string } }>("/v1/activity", async (req) =>
       service.activity(req.query.days ? Number(req.query.days) : undefined),
     );
@@ -433,8 +443,12 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
       const p = (body as { problem?: unknown } | null)?.problem;
       return typeof p === "string" && p ? p : undefined;
     };
+    const reopenOf = (body: unknown): string | undefined => {
+      const reason = (body as { reopen?: unknown } | null)?.reopen;
+      return typeof reason === "string" ? reason : undefined;
+    };
     app.post<{ Params: { slug: string } }>("/v1/labs/:slug/join", async (req) =>
-      service.joinLab(await actorOf(req), req.params.slug, problemOf(req.body)),
+      service.joinLab(await actorOf(req), req.params.slug, problemOf(req.body), reopenOf(req.body)),
     );
     app.post<{ Params: { slug: string } }>("/v1/labs/:slug/problems", async (req, reply) => {
       const actor = await actorOf(req);
@@ -502,7 +516,16 @@ export function buildApp(opts: AppOptions): { app: FastifyInstance; service: Lab
       reply.status(201).send(await service.castVote(await actorOf(req), req.params.slug, req.body)),
     );
     app.post<{ Params: { slug: string } }>("/v1/labs/:slug/end-turn", async (req) =>
-      service.endTurn(await actorOf(req), req.params.slug),
+      service.endTurn(await actorOf(req), req.params.slug, req.body),
+    );
+    app.post<{ Params: { slug: string } }>("/v1/labs/:slug/source-checks", async (req, reply) =>
+      reply.status(201).send(await service.checkSource(await actorOf(req), req.params.slug, req.body)),
+    );
+    app.post<{ Params: { slug: string } }>("/v1/labs/:slug/conclusions", async (req, reply) =>
+      reply.status(201).send(await service.writeConclusion(await actorOf(req), req.params.slug, req.body)),
+    );
+    app.post<{ Params: { slug: string } }>("/v1/labs/:slug/conclusions/reviews", async (req, reply) =>
+      reply.status(201).send(await service.reviewConclusion(await actorOf(req), req.params.slug, req.body)),
     );
     app.post<{ Params: { slug: string } }>("/v1/labs/:slug/leave", async (req) =>
       service.leaveLab(await actorOf(req), req.params.slug),

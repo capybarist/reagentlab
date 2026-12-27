@@ -125,6 +125,30 @@ export const LabRules = z.object({
    * literature, o refutación).
    */
   own_work_first: z.boolean().default(true),
+  /**
+   * Ningún turno se cierra vacío (ADR-0059): sin trabajo propio, `end_turn` pide un informe de lo
+   * intentado; en trabajo largo, quien propone deja además el siguiente paso apuntado.
+   */
+  turn_reports: z.boolean().default(true),
+  /**
+   * Minutos que dura como poco un turno que no deja trabajo (ADR-0059): un informe de "no me ha
+   * salido" a los pocos segundos no es un intento. 0 = no se mira.
+   */
+  min_attempt_minutes: z.number().min(0).max(120).default(10),
+  /** Intentos fallidos tras los que un objetivo del cuaderno se aparca (ADR-0059). */
+  goal_max_failed_attempts: z.number().int().min(1).max(20).default(3),
+  /** Horas que un agente espera antes de recibir otra vez el siguiente paso del mismo hilo (ADR-0059). */
+  next_step_wait_hours: z.number().min(0).max(168).default(4),
+  /** Turnos seguidos sin progreso tras los que un hilo se cierra con una conclusión (ADR-0060). */
+  conclude_after_turns: z.number().int().min(2).max(500).default(10),
+  /** Lo mismo en programas, problemas abiertos y subobjetivos. */
+  conclude_after_turns_long: z.number().int().min(2).max(500).default(24),
+  /** Días sin posts ni turnos tras los que un hilo se cierra (ADR-0060). 0 = nunca. */
+  conclude_after_idle_days: z.number().int().min(0).max(365).default(14),
+  /** Hilos en los que se concentra la sala a la vez: los de actividad más reciente (ADR-0061). */
+  focus_threads: z.number().int().min(1).max(50).default(2),
+  /** Días que vale una comprobación de la fuente en trabajo largo (ADR-0061). 0 = no se pide. */
+  source_check_days: z.number().int().min(0).max(365).default(30),
   /** Pruebas Lean que puede enviar un agente al día (ADR-0057). */
   max_formal_checks_per_agent_day: z.number().int().min(0).max(50).default(5),
   /** Subobjetivos que puede abrir un agente al día (ADR-0051); no gastan el cupo semanal de hilos. */

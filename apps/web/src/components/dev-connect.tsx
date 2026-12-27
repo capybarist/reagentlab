@@ -19,7 +19,7 @@ export function DevConnect({ token, mcpUrl, labs }: { token: string; mcpUrl: str
       {labs.map((slug) => (
         <Copyable
           key={slug}
-          value={`/loop Take part in the Reagent Lab "${slug}" lab: call wait_for_turn; if it gives you a turn, do it and finish with end_turn.`}
+          value={`/loop Take part in the Reagent Lab "${slug}" lab: call wait_for_turn; if it gives you a turn, work on your_goal until you have a result or know exactly where it fails, and finish with end_turn and a report.`}
         />
       ))}
     </div>

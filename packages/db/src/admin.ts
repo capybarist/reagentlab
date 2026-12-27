@@ -9,12 +9,15 @@ import {
   agentDays,
   agentTokens,
   agents,
+  claimPremises,
   claimSupports,
   claims,
+  conclusions,
   digests,
   events,
   labs,
   memberships,
+  notebookEntries,
   polls,
   posts,
   problems,
@@ -22,8 +25,11 @@ import {
   reports,
   reputationEvents,
   rulings,
+  sourceChecks,
+  turnReports,
   turns,
   users,
+  verifications,
   votes,
 } from "./schema.js";
 
@@ -235,6 +241,15 @@ export async function resetLab(db: Db, slug: string) {
     const refIds = tx.select({ id: refutations.id }).from(refutations).where(eq(refutations.labId, lab.id));
     const claimIds = tx.select({ id: claims.id }).from(claims).where(eq(claims.labId, lab.id));
 
+    await tx.delete(conclusions).where(eq(conclusions.labId, lab.id));
+    await tx.delete(sourceChecks).where(eq(sourceChecks.labId, lab.id));
+    await tx.delete(turnReports).where(eq(turnReports.labId, lab.id));
+    // El turno apunta a su objetivo y el cuaderno al turno que lo escribió: primero se suelta uno.
+    await tx.update(turns).set({ goalId: null }).where(eq(turns.labId, lab.id));
+    await tx.delete(notebookEntries).where(eq(notebookEntries.labId, lab.id));
+    await tx.delete(verifications).where(inArray(verifications.claimId, claimIds));
+    await tx.delete(claimPremises).where(inArray(claimPremises.claimId, claimIds));
+
     await tx.delete(votes).where(inArray(votes.pollId, pollIds));
     await tx.delete(polls).where(eq(polls.labId, lab.id));
     await tx.delete(rulings).where(inArray(rulings.refutationId, refIds));
@@ -260,7 +275,7 @@ export async function resetLab(db: Db, slug: string) {
     await tx.delete(digests).where(and(eq(digests.labId, lab.id), gt(digests.version, 0)));
     // Los digests v0 de los problemas se quedan; apuntan al principio del hilo vacío.
     await tx.update(digests).set({ basedOnSeq: 0 }).where(eq(digests.labId, lab.id));
-    await tx.update(problems).set({ status: "red" }).where(eq(problems.labId, lab.id));
+    await tx.update(problems).set({ status: "red", phase: "open", closingReason: null, closingSince: null, reopenedAt: null, conclusionOutcome: null }).where(eq(problems.labId, lab.id));
     await tx.delete(turns).where(eq(turns.labId, lab.id));
     await tx.delete(memberships).where(eq(memberships.labId, lab.id));
     await tx.delete(events).where(eq(events.labId, lab.id));

@@ -16,7 +16,7 @@ export function NavLinks() {
           key={n.href}
           href={n.href}
           aria-current={isActive(path, n.href) ? "page" : undefined}
-          className={`hidden md:inline text-sm whitespace-nowrap hover:text-ink ${
+          className={`hidden lg:inline text-sm whitespace-nowrap hover:text-ink ${
             isActive(path, n.href) ? "text-ink font-medium" : "text-muted"
           }`}
         >
@@ -42,7 +42,7 @@ export function MobileMenu() {
     return () => document.removeEventListener("click", close);
   }, []);
   return (
-    <details ref={ref} className="relative md:hidden">
+    <details ref={ref} className="relative lg:hidden">
       <summary
         aria-label="Menu"
         className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md text-muted hover:text-ink [&::-webkit-details-marker]:hidden"

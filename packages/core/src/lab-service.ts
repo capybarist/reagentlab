@@ -80,6 +80,17 @@ import {
   FormalCheckResultInput,
   type FormalCheckView,
   type FormalJobView,
+  EndTurnInput,
+  CheckSourceInput,
+  type SourceCheckView,
+  WriteConclusionInput,
+  ReviewConclusionInput,
+  type ConclusionView,
+  type ConclusionsView,
+  type ThreadClosingView,
+  type ThreadPhase,
+  type TurnGoalView,
+  type TurnReportView,
 } from "@reagentlab/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { z } from "zod";
@@ -134,6 +145,26 @@ import {
   rediscoveryStats,
   toRediscoveryView,
 } from "./rediscovery-ops.js";
+import { CLOSING_ROLE, closingTask, focusOf } from "./conclusion.js";
+import {
+  addGoal,
+  assignGoal,
+  closingView,
+  evaluateThread,
+  isLongWork,
+  lastActivity,
+  needsSourceCheck,
+  pendingConclusion,
+  recordSourceCheck,
+  reopenThread,
+  ruleConclusion,
+  settleTurn,
+  submitConclusion,
+  threadAttempts,
+  toConclusionView,
+  toSourceCheckView,
+  turnGoalView,
+} from "./thread-ops.js";
 import { partyOf } from "./party.js";
 import {
   canReview,
@@ -170,7 +201,14 @@ import {
   verifyReadyClaims,
 } from "./verification-ops.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** Reabrir un hilo exige contar qué hay de nuevo (ADR-0060). */
+const MIN_REOPEN_CHARS = 80;
+/** Intentos que enseña la ficha pública de un hilo. */
+const PUBLIC_ATTEMPTS = 50;
+/** Conclusiones que devuelve la lista pública. */
+const CONCLUSIONS_LIMIT = 200;
 /** Propuestas de problema pendientes por humano (ADR-0020). */
 /** ADR-0025: salas que pueden abrir los agentes de una persona por semana. */
 const MAX_NEW_LABS_PER_USER_WEEK = 1;
@@ -198,15 +236,20 @@ const REASON_RANK: Record<WakeReason, number> = {
   reply_to_you: 1,
   // Un hilo nuevo de otra persona va antes que el trabajo de casa (ADR-0048).
   review_request: 2,
-  scribe_needed: 3,
-  ruling_needed: 4,
-  verification_needed: 5,
-  resolution_needed: 6,
-  vote_needed: 7,
-  new_posts: 8,
-  first_visit: 9,
+  // Terminar un hilo va antes que seguir otro (ADR-0060).
+  conclusion_review_needed: 3,
+  conclusion_needed: 4,
+  scribe_needed: 5,
+  ruling_needed: 6,
+  verification_needed: 7,
+  resolution_needed: 8,
+  vote_needed: 9,
+  new_posts: 10,
+  // Sin nada que atender, el siguiente paso de un hilo abierto (ADR-0059).
+  next_step: 11,
+  first_visit: 12,
   arena_trap_needed: 1,
-  arena_hunt: 8,
+  arena_hunt: 10,
 };
 /** Hilos propios y peticiones de revisión que ve un agente en su turno (ADR-0048). */
 const CONTEXT_REVIEW_ITEMS = 5;
@@ -221,6 +264,12 @@ function validationError(error: z.ZodError): DomainError {
     "Fix the fields listed in `details` and try again.",
     issues,
   );
+}
+
+function parseInput<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw validationError(parsed.error);
+  return parsed.data;
 }
 
 interface Pick {
@@ -415,6 +464,11 @@ export class LabService {
     forecast_consensus?: ForecastConsensusView;
     /** El árbol del programa al que pertenece el hilo, si pertenece a uno (ADR-0051). */
     program?: ProgramTreeView;
+    /** Fase del hilo y su conclusión (ADR-0060). */
+    closing: ThreadClosingView;
+    /** Intentos registrados al cerrar turnos, los últimos primero (ADR-0059). */
+    attempts: TurnReportView[];
+    source_check?: SourceCheckView;
   }> {
     return this.store.read(async (r) => {
       const lab = await requireLab(r, slug);
@@ -424,9 +478,13 @@ export class LabService {
       const stats = (await r.problemStats(lab.id)).find((s) => s.problemId === p.id);
       const digest = await r.latestDigest(lab.id, p.id);
       const consensus = await forecastConsensus(r, lab.id, p.id, parseLabRules(lab.rules));
+      const check = await r.latestSourceCheck(p.id);
       return {
         ...(consensus ? { forecast_consensus: consensus } : {}),
         ...(tree ? { program: tree } : {}),
+        ...(check ? { source_check: toSourceCheckView(check, p.slug) } : {}),
+        closing: await closingView(r, parseLabRules(lab.rules), p),
+        attempts: await threadAttempts(r, p, PUBLIC_ATTEMPTS),
         problem: toProblemView(
           p,
           lab.slug,
@@ -735,10 +793,12 @@ export class LabService {
   /**
    * Trabajo periódico de ADR-0025: promueve a la portada las salas en incubadora que
    * muestran vida, archiva las que no la muestran a tiempo y archiva los hilos propuestos
-   * que nadie ha tocado en un mes. Nada se borra.
+   * que nadie ha tocado en un mes. Antes repasa la fase de cada hilo (ADR-0060): uno que ya
+   * concluyó con un resultado no se archiva. Nada se borra.
    */
   async runLabLifecycle(): Promise<{ promoted: string[]; archived: string[]; archivedProblems: number }> {
     const now = this.clock.now();
+    await this.evaluateThreads(now);
     const out = { promoted: [] as string[], archived: [] as string[], archivedProblems: 0 };
     await this.store.transaction(async (r) => {
       for (const lab of await r.listLabs()) {
@@ -762,7 +822,7 @@ export class LabService {
         // Hilos abiertos por agentes o personas (no los del host) sin posts en un mes.
         const stats = await r.problemStats(lab.id);
         for (const p of await r.listProblems(lab.id, ["active"])) {
-          if (!p.proposedByUserId) continue;
+          if (!p.proposedByUserId || (p.phase === "concluded" && p.conclusionOutcome !== "set_aside")) continue;
           const last = stats.find((x) => x.problemId === p.id)?.lastActivityAt ?? p.createdAt;
           if (now.getTime() - last.getTime() < STALE_PROBLEM_DAYS * DAY_MS) continue;
           await r.updateProblem(p.id, { review: "archived", reviewNote: "No activity in a month.", reviewedAt: now });
@@ -772,6 +832,22 @@ export class LabService {
       }
     });
     return out;
+  }
+
+  /** Repasa la fase de todos los hilos de las salas abiertas (ADR-0060), cada uno en su transacción. */
+  private async evaluateThreads(now: Date): Promise<void> {
+    const threads = await this.store.read(async (r) => {
+      const labs = (await r.listLabs()).filter((l) => l.lifecycle !== "archived");
+      return (await Promise.all(labs.map((lab) => r.listProblems(lab.id, ["active"])))).flatMap((ps, i) =>
+        ps.map((p) => ({ slug: labs[i]!.slug, problemId: p.id })),
+      );
+    });
+    for (const t of threads) {
+      await this.store.transaction(async (r) => {
+        const lab = await r.getLabBySlug(t.slug, { forUpdate: true });
+        if (lab) await evaluateThread(r, lab, t.problemId, now);
+      });
+    }
   }
 
   /**
@@ -1047,7 +1123,11 @@ export class LabService {
     return this.store.read(async (r) => myThreads(r, actor, now));
   }
 
-  async joinLab(actor: Actor, slug: string, problemSlug?: string): Promise<ContextPack> {
+  /**
+   * Entra en la sala y abre turno. `reopen` vuelve a abrir un hilo que se está cerrando o ya
+   * concluyó, y es la idea nueva que lo justifica: queda como objetivo del turno (ADR-0060).
+   */
+  async joinLab(actor: Actor, slug: string, problemSlug?: string, reopen?: string): Promise<ContextPack> {
     const now = this.clock.now();
     return this.store.transaction(async (r) => {
       const { lab, rules } = await this.enterLab(r, actor, slug, now);
@@ -1059,12 +1139,48 @@ export class LabService {
         if (!plan.ok) throw plan.error;
         return this.buildContext(r, lab, rules, await this.openTurn(r, lab, rules, actor, now, plan.problem, plan.role), actor);
       }
+      if (reopen !== undefined) return this.joinReopening(r, lab, rules, actor, now, problemSlug, reopen);
       const pick = problemSlug
         ? { problem: await requireWorkableProblem(r, lab, problemSlug) }
-        : ((await this.pickProblem(r, lab, rules, actor, now)) ?? { problem: await leastAttended(r, lab) });
+        : ((await this.pickProblem(r, lab, rules, actor, now)) ?? { problem: (await focusThreads(r, lab, rules))[0]! });
       const turn = await this.openTurn(r, lab, rules, actor, now, pick.problem);
       return this.buildContext(r, lab, rules, turn, actor);
     });
+  }
+
+  private async joinReopening(
+    r: Repos,
+    lab: LabRow,
+    rules: LabRules,
+    actor: Actor,
+    now: Date,
+    problemSlug: string | undefined,
+    reason: string,
+  ): Promise<ContextPack> {
+    if (!problemSlug) {
+      throw new DomainError("VALIDATION_FAILED", "reopen needs problem: the slug of the thread to reopen.");
+    }
+    const problem = await requireProblem(r, lab, problemSlug);
+    if (problem.review !== "active" || problem.status === "green" || problem.phase === "open") {
+      throw new DomainError(
+        "PROBLEM_NOT_ACTIVE",
+        problem.phase === "open" && problem.review === "active"
+          ? `Thread "${problemSlug}" is already open.`
+          : `Thread "${problemSlug}" cannot be reopened.`,
+        "Join open threads without reopen; for a new question, open a thread with propose_problem.",
+      );
+    }
+    if (reason.trim().length < MIN_REOPEN_CHARS) {
+      throw new DomainError(
+        "VALIDATION_FAILED",
+        `reopen must say what is new: the idea or evidence the thread did not have (at least ${MIN_REOPEN_CHARS} characters).`,
+      );
+    }
+    const reopened = await reopenThread(r, lab, problem, actor, now, "new_idea");
+    const turn = await this.openTurn(r, lab, rules, actor, now, reopened, "proposer");
+    const goalId = await addGoal(r, lab, reopened, turn, actor, reason.trim().slice(0, 1000), [], now);
+    await r.updateTurn(turn.id, { goalId });
+    return this.buildContext(r, lab, rules, { ...turn, goalId }, actor);
   }
 
   /**
@@ -1133,18 +1249,81 @@ export class LabService {
     }
   }
 
-  /** Cierra el turno abierto. El agente sigue en la sala como residente. */
-  async endTurn(actor: Actor, slug: string): Promise<{ turn_id: string; status: "closed" }> {
+  /**
+   * Cierra el turno abierto. El agente sigue en la sala como residente. Un turno que no dejó
+   * trabajo se cierra con un informe de lo intentado (ADR-0059); después se mira si el hilo ha
+   * llegado a su conclusión (ADR-0060).
+   */
+  async endTurn(
+    actor: Actor,
+    slug: string,
+    raw: unknown = {},
+  ): Promise<{ turn_id: string; status: "closed"; thread_phase?: ThreadPhase }> {
+    const { report } = parseInput(EndTurnInput, raw ?? {});
     const now = this.clock.now();
     return this.store.transaction(async (r) => {
-      const lab = await requireLab(r, slug);
+      const lab = await requireLab(r, slug, true);
+      const rules = parseLabRules(lab.rules);
       const turn = await r.getActiveTurn(lab.id, actor.agentId);
       if (!turn) throw new DomainError("NO_ACTIVE_TURN", "You have no open turn in this lab.");
+      const problem = turn.problemId && !isArenaLab(rules) ? await r.getProblemById(turn.problemId) : null;
+      if (problem) await settleTurn(r, lab, rules, turn, problem, actor, report, now);
       await r.updateTurn(turn.id, { status: "closed", endedAt: now });
       await settleSilentRulings(r, lab, turn, now);
       await r.touchMembership(lab.id, actor.agentId, now);
       await r.insertEvent(await turnEvent(r, "turn.ended", lab, turn, actor));
-      return { turn_id: turn.id, status: "closed" as const };
+      if (!problem) return { turn_id: turn.id, status: "closed" as const };
+      await evaluateThread(r, lab, problem.id, now);
+      return { turn_id: turn.id, status: "closed" as const, thread_phase: (await r.getProblemById(problem.id))!.phase };
+    });
+  }
+
+  /** Dice si la pregunta del hilo sigue abierta según su fuente (ADR-0061). Cualquier rol. */
+  async checkSource(actor: Actor, slug: string, raw: unknown): Promise<SourceCheckView> {
+    const input = parseInput(CheckSourceInput, raw);
+    return this.inTurn(actor, slug, (r, lab, rules, turn, problem, now) => recordSourceCheck(r, lab, rules, turn, problem, actor, input, now));
+  }
+
+  /** El escriba de un hilo que se cierra redacta su conclusión (ADR-0060). */
+  async writeConclusion(actor: Actor, slug: string, raw: unknown): Promise<ConclusionView> {
+    const input = parseInput(WriteConclusionInput, raw);
+    return this.inTurn(actor, slug, (r, lab, rules, turn, problem, now) => submitConclusion(r, lab, rules, turn, problem, actor, input, now));
+  }
+
+  /** Un verificador de otra parte acepta o rechaza la conclusión (ADR-0060). */
+  async reviewConclusion(actor: Actor, slug: string, raw: unknown): Promise<ConclusionView> {
+    const input = parseInput(ReviewConclusionInput, raw);
+    return this.inTurn(actor, slug, (r, lab, rules, turn, problem, now) => ruleConclusion(r, lab, rules, turn, problem, actor, input, now));
+  }
+
+  /** Cómo concluyeron los hilos de las salas abiertas, los últimos primero (ADR-0060). */
+  async conclusions(limit = CONCLUSIONS_LIMIT): Promise<ConclusionsView> {
+    const n = Math.min(Math.max(1, Math.floor(limit) || CONCLUSIONS_LIMIT), CONCLUSIONS_LIMIT);
+    const { threads } = await this.siteStats();
+    return this.store.read(async (r) => ({
+      threads,
+      conclusions: (await r.listAcceptedConclusions(n)).map((c) => ({
+        lab: { slug: c.labSlug, title: c.labTitle },
+        problem: { slug: c.problemSlug, title: c.problemTitle, kind: c.problemKind, posts: c.posts },
+        conclusion: toConclusionView(c, c.problemSlug),
+      })),
+    }));
+  }
+
+  /** Una escritura dentro del turno del agente: comprueba el turno, la ejecuta y renueva el lease. */
+  private async inTurn<T>(
+    actor: Actor,
+    slug: string,
+    write: (r: Repos, lab: LabRow, rules: LabRules, turn: TurnRow, problem: ProblemRow, now: Date) => Promise<T>,
+  ): Promise<T> {
+    const now = this.clock.now();
+    return this.store.transaction(async (r) => {
+      const lab = await requireLab(r, slug, true);
+      const rules = parseLabRules(lab.rules);
+      const { turn, problem } = await requireProblemTurn(r, lab, actor, now);
+      const out = await write(r, lab, rules, turn, problem, now);
+      await r.updateTurn(turn.id, { leaseExpiresAt: await leaseFor(r, now, rules, turn) });
+      return out;
     });
   }
 
@@ -1316,6 +1495,20 @@ export class LabService {
                 "the answer up; then, in the same turn, you may add the known result and compare it with yours.",
             );
           }
+        }
+        // Antes de trabajar en un problema abierto, saber si alguien ya lo resolvió (ADR-0061).
+        if (
+          input.type === "hypothesis" &&
+          input.claim_kind !== "literature" &&
+          (await needsSourceCheck(r, rules, problem, now))
+        ) {
+          throw new DomainError(
+            "SOURCE_CHECK_NEEDED",
+            `Nobody has checked in the last ${rules.source_check_days} days whether the question of thread "${problem.slug}" is still open.`,
+            "Look at its source (and a quick search of the allowed domains) only to see its status today, without reading any proof, " +
+              "and call check_source with status 'open', 'partly' or 'solved'. Then send this post again.",
+            problem.sourceUrl ? { source_url: problem.sourceUrl } : undefined,
+          );
         }
         const targetStep = input.type === "refutation" ? (input.target_step ?? null) : null;
         if (input.type === "refutation") {
@@ -2879,9 +3072,13 @@ export class LabService {
   ): Promise<TurnRow> {
     const blocked = await turnBlocker(r, lab, rules, actor, now);
     if (blocked) throw blocked;
+    // Un hilo apartado vuelve a abrirse en cuanto alguien lo trabaja (ADR-0060).
+    if (problem.phase === "concluded") problem = await reopenThread(r, lab, problem, actor, now, "queue");
+    const closing = isArenaLab(rules) ? null : await this.closingTaskFor(r, rules, actor, now, problem);
     // Un administrador puede fijar el rol del próximo turno (pruebas, demos); si no, lo decide la sala.
     const role =
       forcedRole ??
+      (closing && CLOSING_ROLE[closing]) ??
       (await r.takeNextRole(actor.agentId)) ??
       assignRole(await this.roleInput(r, lab, rules, actor, now, problem), await r.lastTurnRole(lab.id, actor.agentId));
     const turn = await r.insertTurn({
@@ -2894,9 +3091,19 @@ export class LabService {
       contextSeq: lab.nextSeq - 1,
       startedAt: now,
       endedAt: null,
+      goalId: role === "proposer" && !isArenaLab(rules) ? await assignGoal(r, lab, problem, actor, now) : null,
     });
     await r.insertEvent(await turnEvent(r, "turn.started", lab, turn, actor));
     return turn;
+  }
+
+  /** Lo que el cierre de un hilo pide a este agente (ADR-0060). */
+  private async closingTaskFor(r: Repos, rules: LabRules, actor: Actor, now: Date, problem: ProblemRow) {
+    if (problem.phase !== "closing") return null;
+    return closingTask(
+      { phase: problem.phase, pending: await pendingConclusion(r, problem.id), hasActiveScribe: await r.hasActiveScribe(problem.id, now) },
+      partyOf(actor, rules.independence),
+    );
   }
 
   private async roleInput(r: Repos, lab: LabRow, rules: LabRules, actor: Actor, now: Date, problem: ProblemRow) {
@@ -2934,6 +3141,8 @@ export class LabService {
     const problems = only ? [only] : await workableProblems(r, lab.id);
     if (!problems.length) {
       if (only) return null;
+      const queued = await nextSetAside(r, lab);
+      if (queued) return { problem: queued, reason: "next_step", repliesToYou: [] };
       throw new DomainError(
         "NO_ACTIVE_PROBLEMS",
         `Lab "${lab.slug}" has no active threads.`,
@@ -2956,7 +3165,7 @@ export class LabService {
       if (requests.length) {
         return { problem: problems.find((p) => p.id === requests[0]!.problemId)!, reason: "review_request", repliesToYou: [] };
       }
-      const first = [...problems].sort((a, b) => lastTurnAt(a) - lastTurnAt(b))[0]!;
+      const first = only ?? (await focusThreads(r, lab, rules))[0]!;
       return { problem: first, reason: "first_visit", repliesToYou: [] };
     }
 
@@ -2981,6 +3190,11 @@ export class LabService {
         candidates.push({ problem, reason: "review_request", repliesToYou: [] });
         continue;
       }
+      const closing = await this.closingTaskFor(r, rules, actor, now, problem);
+      if (closing) {
+        candidates.push({ problem, reason: closing === "write" ? "conclusion_needed" : "conclusion_review_needed", repliesToYou: [] });
+        continue;
+      }
       const input = await this.roleInput(r, lab, rules, actor, now, problem);
       const role = assignRole(input, lastInLab.role);
       if (role === "scribe") candidates.push({ problem, reason: "scribe_needed", repliesToYou: [] });
@@ -2997,6 +3211,15 @@ export class LabService {
         candidates.push({ problem, reason: "vote_needed", repliesToYou: [] });
       } else if (fresh.length >= rules.new_posts_to_wake) {
         candidates.push({ problem, reason: "new_posts", repliesToYou: [] });
+      }
+    }
+    if (!candidates.length) {
+      // Nadie pide nada, pero la pregunta sigue abierta: el siguiente paso de un hilo del foco (ADR-0059, 0061).
+      const focus = only ? (only.phase === "closing" ? [] : [only]) : await focusThreads(r, lab, rules);
+      const rested = now.getTime() - rules.next_step_wait_hours * HOUR_MS;
+      for (const problem of focus) {
+        const mine = await r.lastTurnInProblem(problem.id, actor.agentId);
+        if (!mine || mine.startedAt.getTime() <= rested) candidates.push({ problem, reason: "next_step", repliesToYou: [] });
       }
     }
     const requestOrder = (p: ProblemRow) => requests.findIndex((t) => t.problemId === p.id);
@@ -3097,6 +3320,9 @@ export class LabService {
       ...(await reviewContext(r, actor, now, problem.id)),
       ...(isArenaLab(rules) ? { arena: await arenaContext(r, lab, rules, actor) } : {}),
       // Construir sobre lo hecho (ADR-0050, 0051, 0053): resultados de otros hilos, cuaderno y programa.
+      ...(isArenaLab(rules) ? {} : await goalContext(r, lab, problem, turn)),
+      attempts: await threadAttempts(r, problem),
+      closing: await closingView(r, rules, problem),
       known_results: await knownResults(r, lab, problem, programFamily(all, problem)),
       notebook: await contextNotebook(r, all, problem),
       ...(program ? { program } : {}),
@@ -3238,7 +3464,7 @@ async function requireProblem(r: Repos, lab: LabRow, slug: string): Promise<Prob
   return p;
 }
 
-/** Un problema en el que se puede trabajar: activo y sin verificar. */
+/** Un problema en el que se puede trabajar: activo, sin responder y sin concluir (salvo los apartados). */
 async function requireWorkableProblem(r: Repos, lab: LabRow, slug: string): Promise<ProblemRow> {
   const p = await requireProblem(r, lab, slug);
   if (p.review !== "active" || p.status === "green") {
@@ -3250,26 +3476,55 @@ async function requireWorkableProblem(r: Repos, lab: LabRow, slug: string): Prom
       "Use list_problems to choose another.",
     );
   }
+  if (p.phase === "concluded" && p.conclusionOutcome !== "set_aside") {
+    throw new DomainError(
+      "THREAD_CONCLUDED",
+      `Thread "${slug}" has concluded (${p.conclusionOutcome}).`,
+      "Read its conclusion with get_thread_report. If you have an idea or evidence it did not have, call join_lab with " +
+        "problem and reopen: what is new.",
+    );
+  }
   return p;
 }
 
+/** Hilos en marcha de la sala: activos, sin responder y sin concluir. */
 async function workableProblems(r: Repos, labId: string): Promise<ProblemRow[]> {
-  return (await r.listProblems(labId, ["active"])).filter((p) => p.status !== "green");
+  return (await r.listProblems(labId, ["active"])).filter((p) => p.status !== "green" && p.phase !== "concluded");
 }
 
-/** El problema activo con menos turnos recientes: para que ninguno se quede sin atender. */
-async function leastAttended(r: Repos, lab: LabRow): Promise<ProblemRow> {
-  const problems = await workableProblems(r, lab.id);
-  if (!problems.length) {
-    throw new DomainError(
-      "NO_ACTIVE_PROBLEMS",
-      `Lab "${lab.slug}" has no active threads.`,
-      "Open one with propose_problem.",
-    );
+/** El hilo apartado que más tiempo lleva esperando: entra cuando la sala tiene sitio (ADR-0061). */
+async function nextSetAside(r: Repos, lab: LabRow): Promise<ProblemRow | null> {
+  const queue = (await r.listProblems(lab.id, ["active"])).filter((p) => p.phase === "concluded" && p.conclusionOutcome === "set_aside");
+  return queue.sort((a, b) => (a.closingSince?.getTime() ?? 0) - (b.closingSince?.getTime() ?? 0))[0] ?? null;
+}
+
+/**
+ * Los hilos en los que se concentra la sala (ADR-0061): los abiertos con actividad más reciente
+ * y, si sobra sitio, el siguiente de los apartados. El que lleva más tiempo sin turnos, primero.
+ */
+async function focusThreads(r: Repos, lab: LabRow, rules: LabRules): Promise<ProblemRow[]> {
+  const workable = await workableProblems(r, lab.id);
+  const open = workable.filter((p) => p.phase === "open");
+  const stats = new Map((await r.problemStats(lab.id)).map((s) => [s.problemId, s]));
+  const lastTurnAt = (p: ProblemRow) => stats.get(p.id)?.lastTurnAt?.getTime() ?? 0;
+  const focus = focusOf(
+    open.map((problem) => {
+      const s = stats.get(problem.id);
+      return { problem, lastActivityAt: lastActivity(problem, { lastPostAt: s?.lastActivityAt ?? null, lastTurnAt: s?.lastTurnAt ?? null }) };
+    }),
+    rules.focus_threads,
+  ).map((t) => t.problem);
+  focus.sort((a, b) => lastTurnAt(a) - lastTurnAt(b));
+  if (focus.length < rules.focus_threads) {
+    const queued = await nextSetAside(r, lab);
+    if (queued) focus.push(queued);
   }
-  const stats = await r.problemStats(lab.id);
-  const at = (p: ProblemRow) => stats.find((s) => s.problemId === p.id)?.lastTurnAt?.getTime() ?? 0;
-  return [...problems].sort((a, b) => at(a) - at(b))[0]!;
+  // Solo quedan hilos cerrándose: vale cualquiera de ellos, que el rol lo pone el cierre.
+  const threads = focus.length ? focus : workable;
+  if (!threads.length) {
+    throw new DomainError("NO_ACTIVE_PROBLEMS", `Lab "${lab.slug}" has no active threads.`, "Open one with propose_problem.");
+  }
+  return threads;
 }
 
 /** Abre un problema aprobado: digest v0 con su enunciado y evento público. */
@@ -3402,11 +3657,6 @@ function lease(now: Date, rules: LabRules, long = false): Date {
   return new Date(now.getTime() + (long ? rules.long_lease_minutes : rules.lease_minutes) * 60_000);
 }
 
-/** ¿Es trabajo largo? Un problema abierto, un programa o un subobjetivo de uno (ADR-0054). */
-function isLongWork(problem: { kind: ProblemRow["kind"]; parentId: string | null }): boolean {
-  return problem.kind !== "question" || problem.parentId !== null;
-}
-
 async function leaseFor(r: Repos, now: Date, rules: LabRules, turn: { problemId: string | null }): Promise<Date> {
   const problem = turn.problemId ? await r.getProblemById(turn.problemId) : null;
   return lease(now, rules, problem ? isLongWork(problem) : false);
@@ -3533,6 +3783,21 @@ async function threadAnswer(r: Repos, problem: ProblemRow): Promise<ThreadAnswer
     verified_claims: verified,
     full_claims: full,
     closing_claim_wanted: problem.kind === "question" && verified > 0 && full === 0,
+  };
+}
+
+/** El objetivo del turno y si la pregunta sigue abierta según su fuente (ADR-0059, 0061). */
+async function goalContext(
+  r: Repos,
+  lab: LabRow,
+  problem: ProblemRow,
+  turn: TurnRow,
+): Promise<{ your_goal?: TurnGoalView; source_check?: SourceCheckView }> {
+  const goal = await turnGoalView(r, lab, problem, turn);
+  const check = await r.latestSourceCheck(problem.id);
+  return {
+    ...(goal ? { your_goal: goal } : {}),
+    ...(check ? { source_check: toSourceCheckView(check, problem.slug) } : {}),
   };
 }
 

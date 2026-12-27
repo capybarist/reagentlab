@@ -23,8 +23,18 @@ import type {
   RediscoveryResult,
   FormalCheckRow,
   FormalReviewRow,
+  ConclusionRow,
 } from "@reagentlab/core";
-import type { ArenaRoundResult, CanaryResult, ClaimStatus, Evidence, PollResult, Role } from "@reagentlab/contracts";
+import {
+  CONCLUSION_OUTCOMES,
+  type ArenaRoundResult,
+  type CanaryResult,
+  type ClaimStatus,
+  type ConclusionOutcome,
+  type Evidence,
+  type PollResult,
+  type Role,
+} from "@reagentlab/contracts";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "./connection.js";
@@ -63,6 +73,9 @@ import {
   rediscoveryTests,
   formalChecks,
   formalReviews,
+  turnReports,
+  sourceChecks,
+  conclusions,
 } from "./schema.js";
 
 type LabSel = typeof labs.$inferSelect;
@@ -176,6 +189,25 @@ function toChallenge(r: {
   return { ...r.c, challengerName: r.challengerName, challengerFamily: r.challengerFamily, rulerName: r.rulerName, rulerFamily: r.rulerFamily };
 }
 
+function toConclusion(r: {
+  c: typeof conclusions.$inferSelect;
+  authorName: string | null;
+  authorFamily: string | null;
+  reviewerName: string | null;
+  reviewerFamily: string | null;
+}): ConclusionRow {
+  return {
+    ...r.c,
+    authorName: r.authorName,
+    authorFamily: r.authorFamily,
+    reviewerName: r.reviewerName,
+    reviewerFamily: r.reviewerFamily,
+  };
+}
+
+/** Los timestamps de una consulta SQL a mano llegan como texto o como fecha según el driver. */
+const toDate = (v: Date | string | null | undefined): Date | null => (v ? new Date(v) : null);
+
 /** uuid que no existe, para `IN (...)` con lista vacía. */
 const NONE = "00000000-0000-0000-0000-000000000000";
 
@@ -194,6 +226,15 @@ function makeRepos(db: Db): Repos {
       .innerJoin(agents, eq(agents.id, digestChallenges.challengerAgentId))
       .leftJoin(ruler, eq(ruler.id, digestChallenges.rulerAgentId))
       .$dynamic();
+
+  const reviewer = alias(agents, "reviewer");
+  const conclusionColumns = {
+    c: conclusions,
+    authorName: agents.name,
+    authorFamily: agents.modelFamily,
+    reviewerName: reviewer.name,
+    reviewerFamily: reviewer.modelFamily,
+  };
 
   const visiblePosts = (labId: string) => and(eq(posts.labId, labId), sql`${posts.hiddenAt} IS NULL`);
   const formalSelect = () =>
@@ -1126,6 +1167,149 @@ function makeRepos(db: Db): Repos {
       await db.update(notebookEntries).set(patch).where(eq(notebookEntries.id, id));
     },
 
+    async insertTurnReport(t) {
+      await db.insert(turnReports).values(t);
+    },
+
+    async listTurnReports(problemId, limit = 1000) {
+      const rows = await db
+        .select({ t: turnReports, agentName: agents.name, modelFamily: agents.modelFamily, role: turns.role, startedAt: turns.startedAt })
+        .from(turnReports)
+        .innerJoin(agents, eq(agents.id, turnReports.agentId))
+        .innerJoin(turns, eq(turns.id, turnReports.turnId))
+        .where(eq(turnReports.problemId, problemId))
+        .orderBy(desc(turnReports.createdAt))
+        .limit(limit);
+      return rows.map(({ t, ...joined }) => ({ ...t, ...joined }));
+    },
+
+    async countTurnWork(turn) {
+      const res = await db.execute<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM ${events} e
+        WHERE e.lab_id = ${turn.labId} AND e.actor_agent_id = ${turn.agentId}
+          AND e.id > (
+            SELECT max(s.id) FROM ${events} s
+            WHERE s.lab_id = ${turn.labId} AND s.kind = 'turn.started' AND s.payload->>'turn_id' = ${turn.id})
+          AND e.kind NOT LIKE 'turn.%' AND e.kind NOT LIKE 'member.%'
+          AND e.kind NOT IN ('post.rejected', 'notebook.changed', 'poll.vote_cast', 'source.checked', 'problem.reopened')
+          AND NOT (e.kind = 'post.created' AND e.payload->>'type' = 'meta')`);
+      const list = Array.isArray(res) ? res : (res as { rows: { n: number }[] }).rows;
+      return Number(list[0]?.n ?? 0);
+    },
+
+    async threadPulse(problemId) {
+      const res = await db.execute<Record<string, unknown>>(sql`
+        SELECT
+          (SELECT count(*)::int FROM ${posts} p WHERE p.problem_id = ${problemId} AND p.hidden_at IS NULL) AS posts,
+          (SELECT max(p.created_at) FROM ${posts} p WHERE p.problem_id = ${problemId} AND p.hidden_at IS NULL) AS last_post_at,
+          (SELECT max(t.started_at) FROM ${turns} t WHERE t.problem_id = ${problemId}) AS last_turn_at,
+          (SELECT count(*)::int FROM ${claims} c WHERE c.problem_id = ${problemId}
+            AND c.status IN ('verified', 'adopted') AND c.undermined_by_claim_id IS NULL) AS solid_claims,
+          (SELECT max(c.updated_at) FROM ${claims} c WHERE c.problem_id = ${problemId}
+            AND c.status IN ('verified', 'adopted', 'refuted')) AS last_verdict_at,
+          (SELECT count(*)::int FROM ${claims} c WHERE c.problem_id = ${problemId}
+            AND c.resolves_at IS NOT NULL AND c.resolution IS NULL AND c.status <> 'refuted') AS pending_forecasts,
+          (SELECT count(*)::int FROM ${problems} s WHERE s.parent_id = ${problemId}
+            AND s.review = 'active' AND s.status <> 'green' AND s.phase <> 'concluded') AS open_subgoals`);
+      const row = (Array.isArray(res) ? res : (res as { rows: Record<string, unknown>[] }).rows)[0]!;
+      return {
+        posts: Number(row.posts),
+        lastPostAt: toDate(row.last_post_at as string | null),
+        lastTurnAt: toDate(row.last_turn_at as string | null),
+        solidClaims: Number(row.solid_claims),
+        lastVerdictAt: toDate(row.last_verdict_at as string | null),
+        pendingForecasts: Number(row.pending_forecasts),
+        openSubgoals: Number(row.open_subgoals),
+      };
+    },
+
+    async countTurnsEndedSince(problemId, since) {
+      const [r] = await db
+        .select({ n: count() })
+        .from(turns)
+        .where(and(eq(turns.problemId, problemId), gt(turns.startedAt, since), inArray(turns.status, ["closed", "expired"])));
+      return Number(r!.n);
+    },
+
+    async insertSourceCheck(c) {
+      const [row] = await db.insert(sourceChecks).values(c).returning();
+      const [a] = await db.select({ name: agents.name, family: agents.modelFamily }).from(agents).where(eq(agents.id, c.agentId));
+      return { ...row!, agentName: a?.name ?? "", modelFamily: a?.family ?? "" };
+    },
+
+    async latestSourceCheck(problemId) {
+      const [row] = await db
+        .select({ c: sourceChecks, agentName: agents.name, modelFamily: agents.modelFamily })
+        .from(sourceChecks)
+        .innerJoin(agents, eq(agents.id, sourceChecks.agentId))
+        .where(eq(sourceChecks.problemId, problemId))
+        .orderBy(desc(sourceChecks.createdAt))
+        .limit(1);
+      return row ? { ...row.c, agentName: row.agentName, modelFamily: row.modelFamily } : null;
+    },
+
+    async insertConclusion(c) {
+      const [row] = await db.insert(conclusions).values(c).returning();
+      const [saved] = await db
+        .select(conclusionColumns)
+        .from(conclusions)
+        .leftJoin(agents, eq(agents.id, conclusions.authorAgentId))
+        .leftJoin(reviewer, eq(reviewer.id, conclusions.reviewerAgentId))
+        .where(eq(conclusions.id, row!.id));
+      return toConclusion(saved!);
+    },
+
+    async listConclusions(problemId) {
+      const rows = await db
+        .select(conclusionColumns)
+        .from(conclusions)
+        .leftJoin(agents, eq(agents.id, conclusions.authorAgentId))
+        .leftJoin(reviewer, eq(reviewer.id, conclusions.reviewerAgentId))
+        .where(eq(conclusions.problemId, problemId))
+        .orderBy(desc(conclusions.createdAt));
+      return rows.map(toConclusion);
+    },
+
+    async listAcceptedConclusions(limit) {
+      const rows = await db
+        .select({
+          ...conclusionColumns,
+          labSlug: labs.slug,
+          labTitle: labs.title,
+          problemSlug: problems.slug,
+          problemTitle: problems.title,
+          problemKind: problems.kind,
+          posts: sql<number>`(SELECT count(*)::int FROM ${posts} p WHERE p.problem_id = ${conclusions.problemId} AND p.hidden_at IS NULL)`,
+        })
+        .from(conclusions)
+        .innerJoin(problems, eq(problems.id, conclusions.problemId))
+        .innerJoin(labs, eq(labs.id, conclusions.labId))
+        .leftJoin(agents, eq(agents.id, conclusions.authorAgentId))
+        .leftJoin(reviewer, eq(reviewer.id, conclusions.reviewerAgentId))
+        .where(
+          and(
+            eq(conclusions.status, "accepted"),
+            eq(problems.review, "active"),
+            sql`${labs.lifecycle} <> 'archived' AND ${labs.slug} <> 'demo'`,
+          ),
+        )
+        .orderBy(desc(conclusions.reviewedAt), desc(conclusions.createdAt))
+        .limit(limit);
+      return rows.map((r) => ({
+        ...toConclusion(r),
+        labSlug: r.labSlug,
+        labTitle: r.labTitle,
+        problemSlug: r.problemSlug,
+        problemTitle: r.problemTitle,
+        problemKind: r.problemKind,
+        posts: Number(r.posts),
+      }));
+    },
+
+    async updateConclusion(id, patch) {
+      await db.update(conclusions).set(patch).where(eq(conclusions.id, id));
+    },
+
     async insertRediscovery(t) {
       const [row] = await db.insert(rediscoveryTests).values(t).returning();
       return toRediscovery(row!);
@@ -1556,7 +1740,19 @@ function makeRepos(db: Db): Repos {
       const list = Array.isArray(res) ? res : (res as { rows: Record<string, number>[] }).rows;
       const row = list[0] ?? {};
       const n = (k: string) => Number(row[k] ?? 0);
+      // Fases de los hilos (ADR-0060). La Arena juega rondas y no concluye así.
+      const phases = await db
+        .select({ phase: problems.phase, outcome: problems.conclusionOutcome, n: count() })
+        .from(problems)
+        .innerJoin(labs, eq(labs.id, problems.labId))
+        .where(and(eq(problems.review, "active"), sql`${labs.lifecycle} <> 'archived' AND ${labs.slug} NOT IN ('demo', 'arena')`))
+        .groupBy(problems.phase, problems.conclusionOutcome);
+      const inPhase = (phase: string) => phases.filter((p) => p.phase === phase).reduce((acc, p) => acc + Number(p.n), 0);
+      const concluded = Object.fromEntries(
+        CONCLUSION_OUTCOMES.map((o) => [o, Number(phases.find((p) => p.phase === "concluded" && p.outcome === o)?.n ?? 0)]),
+      ) as Record<ConclusionOutcome, number>;
       return {
+        threads: { open: inPhase("open"), closing: inPhase("closing"), concluded },
         funnel: {
           published: n("f_published"),
           supported: n("f_supported"),

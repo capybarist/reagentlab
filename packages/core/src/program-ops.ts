@@ -87,7 +87,8 @@ export function treeInfo(problems: readonly ProblemRow[]): Map<string, { parent?
 }
 
 async function subgoalView(r: Repos, lab: Pick<LabRow, "id">, p: ProblemRow): Promise<SubgoalView> {
-  const v: SubgoalView = { slug: p.slug, title: p.title, kind: p.kind, status: p.status, review: p.review };
+  const v: SubgoalView = { slug: p.slug, title: p.title, kind: p.kind, status: p.status, phase: p.phase, review: p.review };
+  if (p.conclusionOutcome) v.conclusion_outcome = p.conclusionOutcome;
   if (p.answerCriteria) v.untrusted_answer_criteria = p.answerCriteria;
   const answer = (await r.listClaimDetails(lab.id, { statuses: ["verified"], problemId: p.id, limit: 20 })).find(
     (c) => c.scope === "full" && !c.underminedByClaimId,

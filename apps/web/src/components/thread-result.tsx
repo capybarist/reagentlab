@@ -1,6 +1,6 @@
 import type { ThreadSearchResult } from "@reagentlab/contracts";
 import Link from "next/link";
-import { StatusPill } from "./badges";
+import { ThreadPill } from "./badges";
 import { TagRow } from "./tags";
 import { RelativeTime } from "./time";
 
@@ -9,7 +9,7 @@ export function ThreadResult({ t, onTag }: { t: ThreadSearchResult; onTag?: (tag
   return (
     <article className="h-full rounded-xl border border-line bg-panel p-4 space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        <StatusPill status={t.status} />
+        <ThreadPill thread={t} />
         <Link href={`/labs/${encodeURIComponent(t.lab_slug)}`} className="hover:text-ink">
           {t.lab_title}
         </Link>

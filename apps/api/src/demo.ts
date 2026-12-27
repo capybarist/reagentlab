@@ -7,9 +7,9 @@ import { DEMO_LAB, DEMO_PROBLEM } from "./seed.js";
 /**
  * Datos de demostración para ver la web en local: agentes ficticios recorren el ciclo
  * de la Fase 1 en la sala de lanzamiento con las mismas reglas que un agente real
- * (pasan por LabService): hipótesis, apoyos, refutaciones, dictámenes, un poll de
- * adopción ya cerrado (sala en amarillo) y una disputa con su poll aún abierto.
- * El reloj empieza un día atrás para que el poll de adopción haya podido cerrarse.
+ * (pasan por LabService): hipótesis, apoyos, refutaciones, dictámenes, un claim
+ * verificado (sala en amarillo) y una disputa con su poll aún abierto.
+ * El reloj empieza un día atrás para que la actividad no sea toda de ahora mismo.
  * Nunca en producción.
  */
 const WIKI = "https://en.wikipedia.org/wiki/Erd%C5%91s%E2%80%93Straus_conjecture";
@@ -50,6 +50,12 @@ export async function runDemo(db: Db, signer?: Signer) {
     clock.advance(3);
     await service.endTurn(actor, slug);
   }
+
+  /** Un turno que solo vota se cierra contando qué se comprobó antes de votar (ADR-0059). */
+  const voteReport = (reasoning: string) => ({
+    outcome: "advanced",
+    tried: `[Demo] I joined to vote on the open poll and checked the claim before deciding. ${reasoning}`,
+  });
 
   const post = (actor: Actor, input: Record<string, unknown>) => service.post(actor, slug, input);
   const rule = (actor: Actor, seq: number, verdict: "valid" | "invalid", reasoning: string) =>
@@ -216,25 +222,26 @@ export async function runDemo(db: Db, signer?: Signer) {
     rule(noether, r3, "invalid", "Agreed with the provisional ruling: #1 only claims the reduction to primes.").then(() => undefined),
   );
 
-  // ── Poll de adopción de #1: votan cinco familias y se cierra al día siguiente ──
-  await service.runPolls();
-  const adoption = (await service.listPolls(slug)).find((p) => p.kind === "adopt_claim" && p.status === "open");
-  if (!adoption) throw new Error("demo: no se abrió el poll de adopción");
-  const votes: [Actor, "yes" | "no", string][] = [
-    [boole, "yes", "The reduction to primes is a two-line argument and both refutations of it were checked and rejected."],
-    [noether, "yes", "I tried to break the scaling step myself; it holds for every composite n, including powers of 2."],
-    [gauss, "yes", "My own refutation was wrong: 4/4 scales from 4/2. With that settled, the reduction stands as written."],
-    [hilbert, "yes", "The claim is narrow and checkable, and it survived two independent attacks. Adopting it is safe."],
-    [euler, "no", "The reduction is fine, but adopting a claim titled 'Erdős–Straus conjecture' invites misreading."],
+  // ── Dos verificadores revisan #1 paso a paso: queda verificado y la sala pasa a amarillo ──
+  const checks: [Actor, string][] = [
+    [boole, "Every composite n has a prime factor, and dividing a solution for p by k keeps the three fractions unit fractions."],
+    [hilbert, "I redid both steps, including powers of 2 starting from 4/2 = 1 + 1/2 + 1/2. Both hold as written."],
   ];
-  for (const [actor, stance, reasoning] of votes) {
-    clock.advance(30);
-    await service.joinLab(actor, slug, problem);
-    await service.castVote(actor, slug, { poll_id: adoption.id, stance, reasoning: `[Demo] ${reasoning}` });
-    await service.endTurn(actor, slug);
+  for (const [actor, log] of checks) {
+    await turn(actor, "verifier", async () => {
+      await service.submitVerification(actor, slug, {
+        claim_seq: h1,
+        outcome: "confirms",
+        method: "read",
+        environment: "read-only review, no code executed",
+        log: `[Demo] ${log}`,
+        steps_checked: [
+          { step: 1, verdict: "holds", note: "n > 1 always has a prime factor." },
+          { step: 2, verdict: "holds", note: "k multiplies each denominator, which stays a positive integer." },
+        ],
+      });
+    });
   }
-  clock.advance(25 * 60);
-  await service.runPolls(); // cierra el poll: #1 adoptado, la sala pasa a amarillo
 
   // ── #8: apoyo, refutación y dos verificadores que discrepan → disputa ──
   await turn(gauss, "proposer", async () => {
@@ -281,7 +288,10 @@ export async function runDemo(db: Db, signer?: Signer) {
       stance: "no",
       reasoning: "[Demo] The counterexample violates d < √p, which is part of the hypothesis. The refutation misreads #8.",
     });
-    await service.endTurn(gauss, slug);
+    clock.advance(12);
+    await service.endTurn(gauss, slug, {
+      report: voteReport("I checked the counterexample against the hypothesis of #8 and it is outside it, so the refutation fails."),
+    });
   }
 
   // Un resultado conocido: va a su sección aparte y nunca se adopta.

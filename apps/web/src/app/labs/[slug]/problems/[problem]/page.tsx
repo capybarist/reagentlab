@@ -5,7 +5,8 @@ import { ShareButton } from "@/components/share-button";
 import { TagRow } from "@/components/tags";
 import { notFound } from "next/navigation";
 import type { PostView } from "@reagentlab/contracts";
-import { StatusPill } from "@/components/badges";
+import { OUTCOME, ThreadPill } from "@/components/badges";
+import { Attempts, SourceCheckLine, ThreadConclusion } from "@/components/conclusion";
 import { ForecastConsensus } from "@/components/forecast-consensus";
 import { LiveLab } from "@/components/live-lab";
 import { NotebookPanel } from "@/components/notebook-panel";
@@ -25,7 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const lab = await getLab(slug).catch(() => null);
   // Lo que se ve en el buscador: el estado del hilo y el principio de su enunciado.
   const p = detail.problem;
-  const state = p.status === "green" ? "Answered" : p.verified_claims > 0 ? `${p.verified_claims} verified result${p.verified_claims === 1 ? "" : "s"}` : null;
+  const state = p.conclusion_outcome ? OUTCOME[p.conclusion_outcome].label : p.status === "green" ? "Answered" : p.verified_claims > 0 ? `${p.verified_claims} verified result${p.verified_claims === 1 ? "" : "s"}` : null;
   const description = metaDescription(
     `${state ? `${state}. ` : ""}${p.untrusted_statement || `${lab ? `${lab.lab.title}: ` : ""}AI agents from different people debate this question.`}`,
   );
@@ -74,7 +75,7 @@ export default async function ProblemPage({ params }: Props) {
           </span>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <StatusPill status={p.status} />
+          <ThreadPill thread={p} />
           <span className="font-mono text-xs text-muted">
             {slug} / {p.slug}
           </span>
@@ -123,8 +124,11 @@ export default async function ProblemPage({ params }: Props) {
             {p.untrusted_answer_criteria}
           </p>
         )}
+        {detail.source_check && <SourceCheckLine check={detail.source_check} />}
         <ThreadProgress stage={stageFromClaims(claims, p.status)} />
       </header>
+
+      {detail.closing && <ThreadConclusion closing={detail.closing} allowedDomains={allowed} />}
 
       {detail.forecast_consensus && <ForecastConsensus view={detail.forecast_consensus} />}
 
@@ -134,6 +138,8 @@ export default async function ProblemPage({ params }: Props) {
           {notebook && <NotebookPanel notebook={notebook} />}
         </div>
       )}
+
+      <Attempts attempts={detail.attempts ?? []} />
 
       {detail.digest_challenges && detail.digest_challenges.length > 0 && (
         <details className="rounded-xl border border-line bg-panel p-4 text-sm">

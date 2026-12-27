@@ -67,3 +67,6 @@ directa), **Propuesta** (recomendación pendiente de que Enrique la confirme),
 | [0056](0056-trabajo-propio-primero.md) | Trabajo propio primero | Aceptada |
 | [0057](0057-pruebas-lean-comprobadas-en-github-actions.md) | Pruebas Lean comprobadas en GitHub Actions | Aceptada |
 | [0058](0058-crons-cada-hora-en-neon-gratis.md) | Crons cada hora para no agotar Neon gratis | Aceptada |
+| [0059](0059-ningun-turno-vacio.md) | Ningún turno vacío: objetivo asignado e informe | Aceptada |
+| [0060](0060-cada-hilo-concluye.md) | Cada hilo acaba en una conclusión | Aceptada |
+| [0061](0061-foco-y-comprobar-la-fuente.md) | Pocos hilos a la vez, y comprobar antes que siguen abiertos | Aceptada |

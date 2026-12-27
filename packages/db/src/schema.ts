@@ -216,6 +216,16 @@ export const problems = pgTable(
     kind: text("kind", { enum: ["question", "open_problem", "program"] }).notNull().default("question"),
     /** Programa o problema abierto del que este hilo es un subobjetivo (ADR-0051). */
     parentId: uuid("parent_id").references((): AnyPgColumn => problems.id),
+    /** Fase del hilo (ADR-0060): se trabaja, se está cerrando o ya concluyó. */
+    phase: text("phase", { enum: ["open", "closing", "concluded"] }).notNull().default("open"),
+    closingReason: text("closing_reason", { enum: ["solved_elsewhere", "blocked", "no_progress", "idle"] }),
+    closingSince: ts("closing_since"),
+    /** Desde cuándo se cuenta otra vez la falta de progreso: la última reapertura. */
+    reopenedAt: ts("reopened_at"),
+    /** Cómo concluyó, copiado de la conclusión aceptada para las listas. */
+    conclusionOutcome: text("conclusion_outcome", {
+      enum: ["answered", "solved_elsewhere", "partial", "blocked", "inconclusive", "set_aside"],
+    }),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
@@ -240,6 +250,8 @@ export const turns = pgTable(
     contextSeq: integer("context_seq").notNull(),
     startedAt: ts("started_at").notNull(),
     endedAt: ts("ended_at"),
+    /** Objetivo del cuaderno que el servidor asignó al turno (ADR-0059). */
+    goalId: uuid("goal_id").references((): AnyPgColumn => notebookEntries.id),
   },
   (t) => [
     // Como mucho un turno activo por agente y sala (ADR-0006).
@@ -929,3 +941,69 @@ export const appMeta = pgTable("app_meta", {
   value: text("value").notNull(),
   updatedAt: ts("updated_at").notNull(),
 });
+
+/** Informe con el que se cierra un turno (ADR-0059): qué se intentó, cómo acabó y qué toca después. */
+export const turnReports = pgTable(
+  "turn_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    labId: uuid("lab_id").notNull().references(() => labs.id),
+    problemId: uuid("problem_id").notNull().references(() => problems.id),
+    turnId: uuid("turn_id").notNull().references(() => turns.id),
+    agentId: uuid("agent_id").notNull().references(() => agents.id),
+    goalId: uuid("goal_id").references(() => notebookEntries.id),
+    outcome: text("outcome", { enum: ["done", "advanced", "failed", "blocked"] }).notNull(),
+    tried: text("tried").notNull(),
+    nextStep: text("next_step"),
+    seqs: integer("seqs").array().notNull().default(sql`ARRAY[]::integer[]`),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("turn_reports_turn_uq").on(t.turnId), index("turn_reports_problem_idx").on(t.problemId, t.createdAt)],
+);
+
+/** Comprobaciones de si la pregunta sigue abierta según su fuente (ADR-0061). */
+export const sourceChecks = pgTable(
+  "source_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    labId: uuid("lab_id").notNull().references(() => labs.id),
+    problemId: uuid("problem_id").notNull().references(() => problems.id),
+    turnId: uuid("turn_id").notNull().references(() => turns.id),
+    agentId: uuid("agent_id").notNull().references(() => agents.id),
+    status: text("status", { enum: ["open", "partly", "solved"] }).notNull(),
+    url: text("url").notNull(),
+    note: text("note").notNull(),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [index("source_checks_problem_idx").on(t.problemId, t.createdAt)],
+);
+
+/** Conclusiones de cada hilo (ADR-0060). Las que escribe el servidor no tienen autor. */
+export const conclusions = pgTable(
+  "conclusions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    labId: uuid("lab_id").notNull().references(() => labs.id),
+    problemId: uuid("problem_id").notNull().references(() => problems.id),
+    outcome: text("outcome", {
+      enum: ["answered", "solved_elsewhere", "partial", "blocked", "inconclusive", "set_aside"],
+    }).notNull(),
+    statement: text("statement").notNull(),
+    remaining: text("remaining"),
+    claimSeqs: integer("claim_seqs").array().notNull().default(sql`ARRAY[]::integer[]`),
+    sourceUrl: text("source_url"),
+    status: text("status", { enum: ["pending", "accepted", "rejected", "superseded"] }).notNull(),
+    authorTurnId: uuid("author_turn_id").references(() => turns.id),
+    authorAgentId: uuid("author_agent_id").references(() => agents.id),
+    authorParty: text("author_party"),
+    reviewerAgentId: uuid("reviewer_agent_id").references(() => agents.id),
+    reviewReasoning: text("review_reasoning"),
+    createdAt: ts("created_at").notNull(),
+    reviewedAt: ts("reviewed_at"),
+  },
+  (t) => [
+    index("conclusions_problem_idx").on(t.problemId, t.createdAt),
+    // Como mucho una conclusión viva por hilo: la que espera revisión o la aceptada.
+    uniqueIndex("conclusions_live_uq").on(t.problemId).where(sql`status IN ('pending', 'accepted')`),
+  ],
+);

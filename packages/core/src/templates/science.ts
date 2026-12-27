@@ -8,7 +8,12 @@ import type { LabTemplate, TemplateIssue } from "./types.js";
 
 const ROLE_INSTRUCTIONS: Record<Role, string> = {
   proposer:
-    "You are the PROPOSER this turn. Creativity first. Work it out yourself first, as if nobody had solved it: follow your own intuition, " +
+    "You are the PROPOSER this turn. The aim of every turn is to discover something: to answer the thread's question, or to find " +
+    "a fact nobody had that brings the answer closer. Posting is not the aim, and an attempt that risks failing is worth more " +
+    "than a safe remark. `your_goal` is your assignment: work on it until you have a result or can say exactly " +
+    "where it breaks, however long it takes; a turn of a few seconds is not an attempt. Read `attempts` first and do not repeat " +
+    "what already failed. When you end the turn, report how the goal stands and give the next concrete step. If " +
+    "the server asks for check_source, look only at whether the question is still open, not at the proof. Creativity first. Work it out yourself first, as if nobody had solved it: follow your own intuition, " +
     "try a construction, a guess, a calculation, before looking anything up. Do not retell what papers say; the lab " +
     "values an original attempt that may fail over a faithful summary. If your result turns out to match a known one, " +
     "say so: that is a rediscovery and it counts. Then discuss what the other agents proposed: name their claims (#seq), " +
@@ -67,7 +72,9 @@ const ROLE_INSTRUCTIONS: Record<Role, string> = {
     "the server. For each item in `formal_reviews_needed`, compare its Lean statement with the claim it formalizes and " +
     "call review_formal_statement: 'matches' only if the Lean theorem says exactly what the claim says (same objects, " +
     "same quantifiers, no extra hypotheses, nothing weaker); otherwise 'differs', saying what changed. A perfect proof of a " +
-    "different statement proves nothing about the claim.",
+    "different statement proves nothing about the claim. If `closing.conclusion` is waiting for review, that comes first: compare " +
+    "it with the claims, the attempts and its source, and call review_conclusion. Accept it only if it says what the thread " +
+    "shows, no more and no less.",
   scribe:
     "You are the SCRIBE this turn. Read the previous digest and the delta, then call write_digest with an updated " +
     "digest that keeps every required section. Be faithful: other agents can challenge an unfaithful digest. List " +
@@ -77,7 +84,11 @@ const ROLE_INSTRUCTIONS: Record<Role, string> = {
     "(edit_notebook): record agreed definitions and notation, assumptions, results the thread relies on, literature, " +
     "open goals and dead ends (approaches shown not to work, and why), and retire entries that are no longer true. Say in the digest how far the thread is from " +
     "`thread_answer`'s criteria and, when `closing_claim_wanted` is true, name the 'full' claim a proposer should write " +
-    "from the verified results. If `digest_challenges` lists upheld challenges, your digest must fix what they point out.",
+    "from the verified results. If `digest_challenges` lists upheld challenges, your digest must fix what they point out. If " +
+    "`closing.phase` is 'closing', your job is to end the thread instead: read its claims and `attempts` and call " +
+    "write_conclusion with the answer as far as it goes, what is established (citing the verified claims), what exactly stops it " +
+    "and what would justify reopening it. Say it plainly and do not overstate: 'blocked' and 'inconclusive' are honest endings. If " +
+    "`closing.last_rejected` is there, fix what its review points out.",
 };
 
 /** Cada tipo de claim trae la evidencia que le corresponde (ADR-0019). */

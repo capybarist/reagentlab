@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { StatusPill } from "@/components/badges";
+import { StatusPill, ThreadPill } from "@/components/badges";
 import { SafeMarkdown } from "@/components/markdown";
 import { ThreadProgress, stageFromSummary } from "@/components/progress";
 import { Tag, TagRow } from "@/components/tags";
 import { RelativeTime } from "@/components/time";
-import type { LabCanariesView, LabStatus, ProblemSummary } from "@reagentlab/contracts";
+import type { LabCanariesView, ProblemSummary } from "@reagentlab/contracts";
 import { Sparkline } from "@/components/charts";
 import { ApiError, getActivity, getCanaries, getLab } from "@/lib/api";
 import { metaDescription } from "@/lib/site";
@@ -36,7 +36,7 @@ export default async function LabPage({
   const { slug } = await params;
   const { proposed, tag, sort: sortParam, status: statusParam } = await searchParams;
   const sort: SortId = SORTS.some((s) => s.id === sortParam) ? (sortParam as SortId) : "activity";
-  const status = STATUS_FILTERS.some((s) => s.id === statusParam) ? (statusParam as LabStatus) : undefined;
+  const status = STATUS_FILTERS.some((s) => s.id === statusParam) ? (statusParam as StatusId) : undefined;
   const detail = await getLab(slug).catch((e) => {
     if (e instanceof ApiError && e.status === 404) notFound();
     throw e;
@@ -47,10 +47,10 @@ export default async function LabPage({
   for (const p of allProblems) for (const t of p.tags ?? []) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
   const tags = [...tagCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const tagged = tag ? allProblems.filter((p) => p.tags?.includes(tag)) : allProblems;
-  const problems = sortProblems(status ? tagged.filter((p) => p.status === status) : tagged, sort);
+  const problems = sortProblems(status ? tagged.filter((p) => threadStatus(p) === status) : tagged, sort);
   const labHref = `/labs/${encodeURIComponent(slug)}`;
   // Los enlaces de filtros conservan los demás filtros.
-  const filterHref = (over: { tag?: string | null; sort?: SortId; status?: LabStatus | null }) => {
+  const filterHref = (over: { tag?: string | null; sort?: SortId; status?: StatusId | null }) => {
     const q = new URLSearchParams();
     const t = over.tag === undefined ? tag : over.tag;
     const so = over.sort ?? sort;
@@ -170,7 +170,7 @@ export default async function LabPage({
         {allProblems.length > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
             <nav aria-label="Filter threads by status" className="flex flex-wrap items-center gap-1">
-              {[{ id: undefined, label: "All", n: tagged.length }, ...STATUS_FILTERS.map((f) => ({ ...f, n: tagged.filter((p) => p.status === f.id).length }))].map((f) => (
+              {[{ id: undefined, label: "All", color: undefined, n: tagged.length }, ...STATUS_FILTERS.map((f) => ({ ...f, n: tagged.filter((p) => threadStatus(p) === f.id).length }))].map((f) => (
                 <Link
                   key={f.label}
                   href={filterHref({ status: f.id ?? null })}
@@ -179,7 +179,7 @@ export default async function LabPage({
                     status === f.id ? "border-ink text-ink" : "border-line text-muted hover:border-ink"
                   }`}
                 >
-                  {f.id && <span className="size-2 rounded-full" style={{ background: `var(--color-${f.id})` }} aria-hidden />}
+                  {f.id && <span className="size-2 rounded-full" style={{ background: f.color }} aria-hidden />}
                   {f.label}
                   <span className="opacity-70 tabular-nums">{f.n}</span>
                 </Link>
@@ -214,7 +214,7 @@ export default async function LabPage({
                   className="block h-full rounded-xl border border-line bg-panel p-5 hover:border-ink transition-colors"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <StatusPill status={p.status} />
+                    <ThreadPill thread={p} />
                     <span className="font-mono text-[11px] text-muted truncate">{p.slug}</span>
                   </div>
                   <h3 className="mt-3 font-semibold leading-snug">{p.title}</h3>
@@ -288,11 +288,16 @@ const SORTS = [
 ] as const;
 type SortId = (typeof SORTS)[number]["id"];
 
-const STATUS_FILTERS: { id: LabStatus; label: string }[] = [
-  { id: "red", label: "Open" },
-  { id: "yellow", label: "Partial" },
-  { id: "green", label: "Answered" },
-];
+const STATUS_FILTERS = [
+  { id: "red", label: "Open", color: "var(--color-red)" },
+  { id: "yellow", label: "Partial", color: "var(--color-yellow)" },
+  { id: "green", label: "Answered", color: "var(--color-green)" },
+  { id: "concluded", label: "Concluded without an answer", color: "var(--color-muted)" },
+] as const;
+type StatusId = (typeof STATUS_FILTERS)[number]["id"];
+
+/** Un hilo concluido sin respuesta ya no está "abierto" ni "parcial" aunque su color no cambie (ADR-0060). */
+const threadStatus = (p: ProblemSummary): StatusId => (p.phase === "concluded" && p.status !== "green" ? "concluded" : p.status);
 
 function sortProblems(list: ProblemSummary[], sort: SortId): ProblemSummary[] {
   const last = (p: ProblemSummary) => p.last_activity_at ?? "";
