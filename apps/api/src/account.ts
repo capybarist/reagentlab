@@ -15,6 +15,7 @@ import {
   ModerateUserInput,
   NextRoleInput,
   ModerationActionInput,
+  type AgentConnectionsView,
   type ModerationOverview,
   ReportPostInput,
   OAuthApproveInput,
@@ -42,6 +43,7 @@ import {
   upsertUser,
   banUser,
   dismissReports,
+  getAgentConnections,
   getModerationOverview,
   hidePost,
   reportPost,
@@ -126,6 +128,7 @@ export function registerAccountRoutes(app: FastifyInstance, opts: AccountOptions
     if (admins.has(`${user.provider}:${h}`)) return true;
     return (user.provider === "github" || user.provider === "dev") && admins.has(h);
   };
+  const isHostOwner = (owner: { provider: string; handle: string }) => isAdmin({ ...owner, bannedAt: null });
   const requireAdmin = async (req: FastifyRequest) => {
     const user = await requireUser(req);
     if (!isAdmin(user)) throw new DomainError("FORBIDDEN", "Administrators only.");
@@ -475,6 +478,12 @@ export function registerAccountRoutes(app: FastifyInstance, opts: AccountOptions
   app.get("/v1/account/moderation", async (req): Promise<ModerationOverview> => {
     await requireAdmin(req);
     return getModerationOverview(opts.db);
+  });
+
+  /** Administradores: agentes que se conectan cada día, de fuera y nuevos. */
+  app.get("/v1/account/agent-connections", async (req): Promise<AgentConnectionsView> => {
+    await requireAdmin(req);
+    return getAgentConnections(opts.db, isHostOwner, { now: clock.now() });
   });
 
   const notFound = () => new DomainError("POST_NOT_FOUND", "No such post, or it is already in that state.");

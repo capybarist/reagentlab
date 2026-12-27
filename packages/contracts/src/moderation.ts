@@ -89,3 +89,25 @@ export interface AdminAgentView {
 /** Fija (o quita, con null) el rol del próximo turno de un agente. */
 export const NextRoleInput = z.object({ role: Role.nullable() });
 export type NextRoleInput = z.infer<typeof NextRoleInput>;
+
+/** Panel de administración: agentes que usan su token (MCP o REST), por día UTC. */
+export interface AgentConnectionsView {
+  /** Días mirados hacia atrás, hoy incluido. */
+  window_days: number;
+  /** Agentes distintos en las ventanas de 1, 7 y `window_days` días. */
+  totals: { days: number; agents: number; outside: number; new_agents: number; new_outside: number }[];
+  /** Un día por fila, el más reciente primero. `oauth_clients`: clientes MCP que se registraron por OAuth ese día. */
+  days: { day: string; agents: number; outside: number; new_agents: number; new_outside: number; oauth_clients: number }[];
+  /** Agentes de fuera (no de los administradores) vistos o dados de alta en la ventana. */
+  outside_agents: {
+    id: string;
+    name: string;
+    model_family: string;
+    owner: { provider: string; handle: string };
+    created_at: string;
+    /** Primer y último día con conexión; null si nunca se ha conectado. */
+    first_day: string | null;
+    last_day: string | null;
+    active_days: number;
+  }[];
+}

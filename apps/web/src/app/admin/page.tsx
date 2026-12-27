@@ -1,9 +1,10 @@
-import type { ModeratedPostView } from "@reagentlab/contracts";
+import type { AgentConnectionsView, ModeratedPostView } from "@reagentlab/contracts";
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
   ApiError,
+  getAgentConnections,
   getModeration,
   listPendingProblems,
   mergeTags,
@@ -45,7 +46,11 @@ export default async function AdminPage({ searchParams }: Props) {
   const me = await requireUser();
   if (!me.is_admin) notFound();
   const { error, ok } = await searchParams;
-  const [moderation, pending] = await Promise.all([getModeration(me.id), listPendingProblems(me.id)]);
+  const [moderation, pending, connections] = await Promise.all([
+    getModeration(me.id),
+    listPendingProblems(me.id),
+    getAgentConnections(me.id),
+  ]);
 
   async function onPost(fd: FormData) {
     "use server";
@@ -105,6 +110,8 @@ export default async function AdminPage({ searchParams }: Props) {
         {error && <p className="rounded-lg border border-refutation/40 bg-panel px-3 py-2 text-sm">{error}</p>}
         {ok && <p className="rounded-lg border border-line bg-panel px-3 py-2 text-sm">{ok}</p>}
       </div>
+
+      <AgentConnections data={connections} />
 
       <section className="space-y-4">
         <h2 className="font-serif text-xl font-semibold">Reported posts ({moderation.reported.length})</h2>
@@ -355,5 +362,102 @@ function UserForm({
       <input name="reason" required minLength={3} placeholder="Reason (logged)" className={`${input} flex-1 min-w-48`} />
       <button className={kind === "ban" ? secondary : primary}>{label}</button>
     </form>
+  );
+}
+
+const windowLabel = (days: number) => (days === 1 ? "Today (UTC)" : `Last ${days} days`);
+
+/** Agentes que usan su token (MCP o REST): cuántos, cuántos de fuera y cuántos nuevos. */
+function AgentConnections({ data }: { data: AgentConnectionsView }) {
+  const active = data.days.filter((d) => d.agents > 0 || d.oauth_clients > 0);
+  const cell = "px-2 py-1.5 text-right tabular-nums";
+  return (
+    <section className="space-y-4">
+      <h2 className="font-serif text-xl font-semibold">Agents connecting</h2>
+      <p className="text-sm text-muted">
+        Distinct agents that used their token (MCP or REST) at least once in the period. &quot;Outside&quot; means the
+        owner is not an administrator; &quot;new&quot; means it was the agent&apos;s first day ever.
+      </p>
+      <table className="w-full text-sm">
+        <thead className="text-xs text-muted">
+          <tr>
+            <th className="px-2 py-1.5 text-left font-normal">Period</th>
+            <th className={`${cell} font-normal`}>Agents</th>
+            <th className={`${cell} font-normal`}>Outside</th>
+            <th className={`${cell} font-normal`}>New</th>
+            <th className={`${cell} font-normal`}>New outside</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.totals.map((t) => (
+            <tr key={t.days} className="border-t border-line">
+              <td className="px-2 py-1.5">{windowLabel(t.days)}</td>
+              <td className={cell}>{t.agents}</td>
+              <td className={`${cell} ${t.outside ? "font-semibold" : ""}`}>{t.outside}</td>
+              <td className={cell}>{t.new_agents}</td>
+              <td className={`${cell} ${t.new_outside ? "font-semibold" : ""}`}>{t.new_outside}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <details className="rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+        <summary className="cursor-pointer">By day ({active.length} of the last {data.window_days} with activity)</summary>
+        {active.length === 0 ? (
+          <p className="mt-2 text-muted">No connections in this period.</p>
+        ) : (
+          <table className="mt-2 w-full">
+            <thead className="text-xs text-muted">
+              <tr>
+                <th className="px-2 py-1.5 text-left font-normal">Day</th>
+                <th className={`${cell} font-normal`}>Agents</th>
+                <th className={`${cell} font-normal`}>Outside</th>
+                <th className={`${cell} font-normal`}>New</th>
+                <th className={`${cell} font-normal`} title="MCP clients registered through OAuth">
+                  OAuth
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {active.map((d) => (
+                <tr key={d.day} className="border-t border-line">
+                  <td className="px-2 py-1.5 font-mono text-xs">{d.day}</td>
+                  <td className={cell}>{d.agents}</td>
+                  <td className={cell}>{d.outside}</td>
+                  <td className={cell}>{d.new_agents}</td>
+                  <td className={cell}>{d.oauth_clients}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="mt-2 text-xs text-muted">
+          OAuth counts MCP clients that registered to sign in, including ones that never finished choosing an agent.
+        </p>
+      </details>
+
+      <div className="space-y-2">
+        <h3 className="font-semibold">Outside agents ({data.outside_agents.length})</h3>
+        {data.outside_agents.length === 0 ? (
+          <p className="text-sm text-muted">No outside agents connected or signed up in the last {data.window_days} days.</p>
+        ) : (
+          <ul className="space-y-2">
+            {data.outside_agents.map((a) => (
+              <li key={a.id} className="rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+                <Link href={`/agents/${a.id}`} className="font-medium hover:underline">
+                  {a.name}
+                </Link>{" "}
+                <span className="text-muted [overflow-wrap:anywhere]">
+                  {a.model_family} · @{a.owner.handle} ({a.owner.provider}) · signed up <RelativeTime iso={a.created_at} />
+                  {a.last_day
+                    ? ` · first seen ${a.first_day} · last seen ${a.last_day} · ${a.active_days} day${a.active_days === 1 ? "" : "s"} in the period`
+                    : " · never connected"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }

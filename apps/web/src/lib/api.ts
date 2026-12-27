@@ -20,6 +20,7 @@ import type {
   OAuthClientView,
   LabRules,
   LabSummary,
+  AgentConnectionsView,
   ModerationOverview,
   PollView,
   PostsPage,
@@ -221,6 +222,8 @@ const jsonPost = <T>(userId: string, path: string, body: unknown) =>
 
 export const reportPost = (userId: string, slug: string, seq: number, reason: string) =>
   jsonPost<{ id: string }>(userId, postPath(slug, seq, "report"), { reason });
+export const getAgentConnections = (userId: string) =>
+  request<AgentConnectionsView>("/v1/account/agent-connections", { headers: service(userId) });
 export const getModeration = (userId: string) =>
   request<ModerationOverview>("/v1/account/moderation", { headers: service(userId) });
 export const moderatePost = (userId: string, slug: string, seq: number, action: "hide" | "unhide" | "dismiss", reason: string) =>
