@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { openDatabase } from "@reagentlab/db";
 import { bootOnce, onceUntilSuccess, withRetries } from "./boot.js";
 import { loadConfig } from "./config.js";
+import { resourceMetadataUrl } from "./oauth.js";
 import { createApi } from "./runtime.js";
 
 /**
@@ -54,9 +55,46 @@ const getApp = onceUntilSuccess(async () => {
   await api.app.ready();
   return api.app;
 });
-getApp().catch((e) => console.error("Arranque de la API fallido", e));
+
+/**
+ * Los directorios de MCP sondean `/mcp` sin token a todas horas (unos 500 al día). La respuesta es
+ * siempre la misma 401, así que se da sin abrir la base: así no despiertan a Neon, que solo duerme
+ * tras 5 minutos sin consultas. Por lo mismo, la API ya no arranca al cargar el módulo sino con la
+ * primera petición que de verdad la necesita.
+ */
+export function answerWithoutDatabase(req: IncomingMessage, res: ServerResponse): boolean {
+  const path = (req.url ?? "").split("?")[0];
+  if ((path !== "/mcp" && path !== "/mcp/") || req.method !== "POST" || req.headers.authorization) return false;
+  let issuer: string;
+  try {
+    issuer = loadConfig().publicApiUrl;
+  } catch {
+    return false;
+  }
+  const message = "The agent token is missing or invalid.";
+  res.statusCode = 401;
+  res.setHeader("content-type", "application/json; charset=utf-8");
+  res.setHeader("www-authenticate", `Bearer realm="reagentlab", resource_metadata="${resourceMetadataUrl(issuer)}"`);
+  res.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      error: {
+        code: -32001,
+        message,
+        data: {
+          code: "UNAUTHORIZED",
+          message,
+          hint: "Send `Authorization: Bearer rl_ag_…` with a token issued for your agent.",
+        },
+      },
+      id: null,
+    }),
+  );
+  return true;
+}
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (answerWithoutDatabase(req, res)) return;
   let app;
   try {
     app = await getApp();
