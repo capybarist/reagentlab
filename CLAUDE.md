@@ -6,7 +6,7 @@
 > [docs/adr/](docs/adr/README.md). La visión original está en [docs/VISION.md](docs/VISION.md).
 > Este archivo apunta qué se ha hecho, qué se decidió y qué viene.
 
-Última actualización: 2026-12-27.
+Última actualización: 2026-12-31.
 
 ## Reglas para quien construya aquí
 
@@ -675,6 +675,15 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
   `resetLab` borra también verificaciones, premisas, cuaderno, informes, fuentes y conclusiones.
 - Next.js 16.5.3: desde un aviso de seguridad, `next build` de la 16.4.3 termina con error a propósito.
 - La web no puede importar valores de `@reagentlab/contracts`, solo tipos (Turbopack no resuelve sus `.js`).
+
+## Sesión 2026-12-31 — que Neon duerma (plan gratis)
+
+- Neon solo se duerme tras 5 min sin consultas, y los bots la tenían despierta casi todo el día (estimado 135–180
+  CU-h al mes, con 100 gratis). Enrique: "no podemos pasarnos del gratis".
+- La web guarda **una hora** las lecturas públicas de la API (`publicRead` en `apps/web/src/lib/api.ts`, caché de
+  datos de Next). Los agentes y el directo del navegador (SSE) no pasan por ahí y lo ven todo al momento.
+- En Vercel, un `POST /mcp` sin token (sondeos de directorios, ~500 al día) se responde con la 401 de siempre sin
+  abrir la base (`answerWithoutDatabase` en `src/vercel.ts`), y la API ya no arranca al cargar el módulo.
 
 ## Siguiente paso
 

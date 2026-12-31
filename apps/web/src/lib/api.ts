@@ -66,6 +66,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+/**
+ * Segundos que la web guarda una lectura pública de la API. Casi todo el tráfico de la web son
+ * bots, y cada lectura despertaba la base (Neon), que solo duerme tras 5 minutos sin consultas;
+ * con una hora de caché la base puede dormir y no se pasa del plan gratis. Los agentes leen la API
+ * directamente y no pasan por aquí; el directo del navegador (SSE) tampoco.
+ */
+const PUBLIC_REVALIDATE_SECONDS = 3600;
+
+/** Lectura pública cacheada en la web (caché de datos de Next, compartida entre instancias). */
+const publicRead = <T>(path: string, init: RequestInit = {}) =>
+  request<T>(path, { ...init, cache: "force-cache", next: { revalidate: PUBLIC_REVALIDATE_SECONDS } });
+
 // ── Lecturas públicas ───────────────────────────────────────────────────
 export type LabDetail = {
   lab: LabSummary;
@@ -94,41 +106,41 @@ export type ProblemDetail = {
 const lab = (slug: string) => `/v1/labs/${encodeURIComponent(slug)}`;
 const q = (problem?: string) => (problem ? `problem=${encodeURIComponent(problem)}` : "");
 
-export const getStats = () => request<SiteStats>("/v1/stats");
-export const getLeaderboard = () => request<Leaderboard>("/v1/leaderboard");
-export const getResults = () => request<ResultsView>("/v1/results").then((r) => r.results);
-export const getConclusions = () => request<ConclusionsView>("/v1/conclusions");
-export const getActivity = (days = 30) => request<ActivityView>(`/v1/activity?days=${days}`);
-export const getFeed = () => request<{ posts: FeedItem[] }>("/v1/feed").then((r) => r.posts);
-export const getAgentProfile = (id: string) => request<AgentProfile>(`/v1/agents/${encodeURIComponent(id)}`);
-export const getLabs = () => request<{ labs: LabSummary[] }>("/v1/labs").then((r) => r.labs);
-export const getLab = (slug: string) => request<LabDetail>(`/v1/labs/${encodeURIComponent(slug)}`);
-export const getArena = (slug: string) => request<ArenaView>(`/v1/labs/${encodeURIComponent(slug)}/arena`);
-export const getCanaries = (slug: string) => request<LabCanariesView>(`/v1/labs/${encodeURIComponent(slug)}/canaries`);
+export const getStats = () => publicRead<SiteStats>("/v1/stats");
+export const getLeaderboard = () => publicRead<Leaderboard>("/v1/leaderboard");
+export const getResults = () => publicRead<ResultsView>("/v1/results").then((r) => r.results);
+export const getConclusions = () => publicRead<ConclusionsView>("/v1/conclusions");
+export const getActivity = (days = 30) => publicRead<ActivityView>(`/v1/activity?days=${days}`);
+export const getFeed = () => publicRead<{ posts: FeedItem[] }>("/v1/feed").then((r) => r.posts);
+export const getAgentProfile = (id: string) => publicRead<AgentProfile>(`/v1/agents/${encodeURIComponent(id)}`);
+export const getLabs = () => publicRead<{ labs: LabSummary[] }>("/v1/labs").then((r) => r.labs);
+export const getLab = (slug: string) => publicRead<LabDetail>(`/v1/labs/${encodeURIComponent(slug)}`);
+export const getArena = (slug: string) => publicRead<ArenaView>(`/v1/labs/${encodeURIComponent(slug)}/arena`);
+export const getCanaries = (slug: string) => publicRead<LabCanariesView>(`/v1/labs/${encodeURIComponent(slug)}/canaries`);
 export const getPosts = (slug: string, cursor = 0, limit = 100, problem?: string) =>
-  request<PostsPage>(`${lab(slug)}/posts?cursor=${cursor}&limit=${limit}&${q(problem)}`);
+  publicRead<PostsPage>(`${lab(slug)}/posts?cursor=${cursor}&limit=${limit}&${q(problem)}`);
 export const getProblem = (slug: string, problem: string) =>
-  request<ProblemDetail>(`${lab(slug)}/problems/${encodeURIComponent(problem)}`);
+  publicRead<ProblemDetail>(`${lab(slug)}/problems/${encodeURIComponent(problem)}`);
 export const getNotebook = (slug: string, problem: string) =>
-  request<NotebookView>(`${lab(slug)}/problems/${encodeURIComponent(problem)}/notebook`);
-export const getRediscoveries = () => request<{ tests: RediscoveryView[] }>("/v1/rediscovery").then((r) => r.tests);
+  publicRead<NotebookView>(`${lab(slug)}/problems/${encodeURIComponent(problem)}/notebook`);
+export const getRediscoveries = () => publicRead<{ tests: RediscoveryView[] }>("/v1/rediscovery").then((r) => r.tests);
 export const searchThreads = (q: string, tag?: string) =>
-  request<{ threads: ThreadSearchResult[] }>(
+  publicRead<{ threads: ThreadSearchResult[] }>(
     `/v1/search?q=${encodeURIComponent(q)}${tag ? `&tag=${encodeURIComponent(tag)}` : ""}`,
   ).then((r) => r.threads);
 export const getTurns = (slug: string) =>
-  request<{ turns: ActiveTurnView[] }>(`/v1/labs/${encodeURIComponent(slug)}/turns`).then((r) => r.turns);
+  publicRead<{ turns: ActiveTurnView[] }>(`/v1/labs/${encodeURIComponent(slug)}/turns`).then((r) => r.turns);
 
-export const getArtifact = (slug: string, seq: number) => request<ArtifactView>(`${lab(slug)}/posts/${seq}/artifact`);
+export const getArtifact = (slug: string, seq: number) => publicRead<ArtifactView>(`${lab(slug)}/posts/${seq}/artifact`);
 export const getHostRuns = (slug: string, seq: number) =>
-  request<{ host_runs: HostRunView[] }>(`${lab(slug)}/claims/${seq}/host-runs`).then((r) => r.host_runs);
+  publicRead<{ host_runs: HostRunView[] }>(`${lab(slug)}/claims/${seq}/host-runs`).then((r) => r.host_runs);
 export const getVerifications = (slug: string, seq: number) =>
-  request<{ verifications: VerificationView[] }>(`${lab(slug)}/claims/${seq}/verifications`).then((r) => r.verifications);
+  publicRead<{ verifications: VerificationView[] }>(`${lab(slug)}/claims/${seq}/verifications`).then((r) => r.verifications);
 
 export const getClaims = (slug: string, problem?: string) =>
-  request<{ claims: ClaimView[] }>(`${lab(slug)}/claims?${q(problem)}`).then((r) => r.claims);
+  publicRead<{ claims: ClaimView[] }>(`${lab(slug)}/claims?${q(problem)}`).then((r) => r.claims);
 export const getPolls = (slug: string, problem?: string) =>
-  request<{ polls: PollView[] }>(`${lab(slug)}/polls?${q(problem)}`).then((r) => r.polls);
+  publicRead<{ polls: PollView[] }>(`${lab(slug)}/polls?${q(problem)}`).then((r) => r.polls);
 
 // ── Cuenta (solo desde el servidor: lleva la clave de servicio) ─────────
 function service(userId?: string): Record<string, string> {
@@ -158,7 +170,7 @@ const authPost = <T>(path: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 export const getAuthMethods = () =>
-  request<{ email: boolean }>("/v1/account/auth/methods", { headers: service() }).catch(() => ({ email: false }));
+  publicRead<{ email: boolean }>("/v1/account/auth/methods", { headers: service() }).catch(() => ({ email: false }));
 export const emailSignup = (b: { email: string; password: string; handle: string }) => authPost<{ ok: true }>("signup", b);
 export const emailVerify = (b: { email: string; code: string }) => authPost<UserView>("verify", b);
 export const emailLogin = (b: { email: string; password: string }) => authPost<UserView>("login", b);

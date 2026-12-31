@@ -84,3 +84,38 @@ it("withRetries reintenta un corte pasajero y se rinde tras los intentos", async
   expect(value).toBe(3);
   await expect(withRetries(async () => Promise.reject(new Error("down")), { attempts: 2, delayMs: 1 })).rejects.toThrow("down");
 });
+
+it("responde a /mcp sin token igual que Fastify, pero sin abrir la base", async () => {
+  const { createServer } = await import("node:http");
+  const { answerWithoutDatabase } = await import("../src/vercel.js");
+  process.env.PUBLIC_API_URL = "https://api.example.test";
+  const server = createServer((req, res) => {
+    if (!answerWithoutDatabase(req, res)) {
+      res.statusCode = 299;
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const port = (server.address() as { port: number }).port;
+  try {
+    const fast = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", body: "{}" });
+    const { app } = buildApp({
+      db: database.db,
+      tokenPepper: "p",
+      oauth: { issuer: "https://api.example.test", webUrl: "https://web.example.test" },
+    });
+    const slow = await app.inject({ method: "POST", url: "/mcp", payload: {} });
+    expect(fast.status).toBe(401);
+    expect(fast.status).toBe(slow.statusCode);
+    expect(fast.headers.get("www-authenticate")).toBe(slow.headers["www-authenticate"]);
+    expect(await fast.json()).toEqual(slow.json());
+    // Con token, o en otra ruta, la petición sigue hasta la API.
+    const withToken = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { authorization: "Bearer x" } });
+    expect(withToken.status).toBe(299);
+    const other = await fetch(`http://127.0.0.1:${port}/v1/labs`);
+    expect(other.status).toBe(299);
+  } finally {
+    server.close();
+    delete process.env.PUBLIC_API_URL;
+  }
+});
