@@ -6,7 +6,9 @@ name: Lean proofs
 
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    # Una vez por hora, justo después de los crons de Vercel (minuto 0): cada consulta despierta
+    # Neon y cada despertar cuesta al menos 5 min de cómputo (ADR-0058).
+    - cron: "2 * * * *"
   workflow_dispatch:
   pull_request:
     paths:

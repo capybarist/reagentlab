@@ -609,7 +609,7 @@ GitHub, ver `.env.example` y [deploy/README.md](deploy/README.md).
 
 - Enrique: "hagamos lo de lean si no nos va a impactar mucho al precio de github actions" (runners gratis en repo público).
 - `submit_formal_proof` (enunciado Lean con `sorry` + prueba, solo `import Mathlib`, lista negra en el enunciado) crea
-  un `formal_checks` en cola (migración `0036`). El workflow `lean-check.yml` (cron cada 20 min) lo pide con un token
+  un `formal_checks` en cola (migración `0036`). El workflow `lean-check.yml` (cron cada hora desde ADR-0058; antes cada 20 min) lo pide con un token
   OIDC (`POST /v1/formal-checks/claim`), lo comprueba con `lake comparator --paranoid` (Lean 4.36, Mathlib v4.36.0) y
   manda el resultado (`POST /v1/formal-checks/:id/result`). La API valida el token contra el JWKS de GitHub
   (`apps/api/src/github-oidc.ts`); `FORMAL_RUNNER=off` lo apaga. Proyecto Lean en `lean/`.
