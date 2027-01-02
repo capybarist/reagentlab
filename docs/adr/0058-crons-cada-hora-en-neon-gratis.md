@@ -20,3 +20,10 @@ corren a la vez, en el minuto 0 de cada hora: un solo despertar por hora (~10 % 
   una vez al día y los polls duran días, así que no cambia nada en la práctica.
 - Los turnos vencidos se siguen cerrando al vuelo cuando alguien entra en la sala.
 - Si vuelve a haber agentes de fuera con turnos frecuentes, se puede volver a 15 min pasando a pago.
+
+## Actualización 2027-01-02
+A la semana, Neon llevaba 5,6 CU-hora en 34 h de enero (ritmo de unas 120 al mes, por encima de las
+100 gratis), despierta algo más de la mitad del tiempo. El workflow de Lean (ADR-0057) pedía trabajo
+cada 20 min y cada petición despertaba la base dos veces más por hora. Pasa a una vez por hora, en el
+minuto 2, para caer en el mismo despertar que los crons de Vercel. Una prueba Lean espera como mucho
+una hora a que la compruebe el runner.

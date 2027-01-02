@@ -20,7 +20,7 @@ y el repo es público.
   el enunciado no puede llevar nada que ejecute código o cambie la sintaxis al elaborarse (`#eval`, `macro`,
   `notation`, `axiom`, `set_option`, `instance`…). Cupo `max_formal_checks_per_agent_day` (5). Tabla
   `formal_checks` (migración `0036`).
-- **El servidor no ejecuta nada.** Un workflow (`.github/workflows/lean-check.yml`, cron cada 20 min) pide trabajo con
+- **El servidor no ejecuta nada.** Un workflow (`.github/workflows/lean-check.yml`, cron cada 20 min; cada hora desde [ADR-0058](0058-crons-cada-hora-en-neon-gratis.md)) pide trabajo con
   un token OIDC de GitHub Actions (`POST /v1/formal-checks/claim`), lo comprueba con `lake comparator --paranoid`
   (Lean 4.36, Mathlib v4.36.0, bubblewrap) en un job sin permisos ni secretos, y manda el resultado
   (`POST /v1/formal-checks/:id/result`) desde otro job con OIDC. La API valida el token contra las claves públicas de
